@@ -1,0 +1,49 @@
+.receipt-render-host { position: fixed; inset: 0 auto auto 0; width: 0; height: 0; overflow: hidden; pointer-events: none; }
+.receipt-sheet { width: 482px; min-height: 0; background: #f4d9d8; color: #180e0c; font: 400 16px/1.2 "DM Sans", "Noto Sans Myanmar", sans-serif; }
+.receipt-sheet *, .receipt-sheet *::before, .receipt-sheet *::after { box-sizing: border-box; }
+.receipt-header { position: relative; min-height: 252px; padding: 193px 29px 18px 313px; }
+.receipt-artwork { position: absolute; overflow: hidden; pointer-events: none; }
+/* Clip the source image directly so JPEG export retains the artwork's original detail. */
+.receipt-artwork img { position: absolute; left: var(--art-x, 0px); top: var(--art-y, 0px); width: 482px; height: 639px; max-width: none; }
+.receipt-header-art { inset: 0 0 auto; height: 252px; }
+.receipt-invoice, .receipt-date, .receipt-customer { position: relative; font-weight: 700; }
+.receipt-invoice, .receipt-date { position: absolute; text-align: center; background: #f5efdc; }
+.receipt-invoice { top: 81px; left: 324px; width: 120px; min-height: 19px; padding: 1px 0; color: #130d0b; font-size: 14px; white-space: nowrap; }
+.receipt-date { top: 127px; left: 316px; width: 131px; font-size: 15px; line-height: 19px; white-space: nowrap; }
+.receipt-customer { min-height: 41px; padding: 2px 2px 3px; overflow-wrap: anywhere; background: linear-gradient(105deg, #f4dad9, #f4d9d8); white-space: pre-wrap; }
+.receipt-items { position: relative; padding: 0 24px 0 25px; }
+.receipt-items-art { top: 0; height: 100%; max-height: 213px; width: 24px; --art-y: -252px; }
+.receipt-items-art.left { left: 0; }
+.receipt-items-art.right { right: 0; --art-x: -458px; }
+.receipt-items table { position: relative; width: 100%; table-layout: fixed; border-collapse: collapse; background: #f6efdd; }
+.receipt-quantity { width: 41px; }
+.receipt-price { width: 81px; }
+.receipt-items th, .receipt-items td { border: 1px solid #ac7874; overflow-wrap: anywhere; vertical-align: top; }
+.receipt-items th { padding: 4px 7px; background: #f1c2bf; text-align: left; font-weight: 700; }
+.receipt-items th:last-child { padding-inline: 3px; font-size: 14px; vertical-align: middle; white-space: nowrap; }
+.receipt-items td { height: 46px; padding: 4px 7px; white-space: pre-wrap; }
+.receipt-items td:first-child, .receipt-items th:last-child, .receipt-items td:last-child { text-align: center; }
+.receipt-items td:first-child, .receipt-items td:last-child, .receipt-items td:nth-child(2) > div:first-child { font-weight: 600; }
+.receipt-items td:last-child { padding-inline: 4px; font-size: 14px; }
+.receipt-summary { position: relative; min-height: 110px; padding: 8px 28px 7px 185px; }
+.receipt-summary-art { top: 0; height: 110px; --art-y: -465px; }
+.receipt-summary-art.left { left: 0; width: 175px; }
+.receipt-summary-art.right { right: 0; width: 25px; --art-x: -457px; }
+.receipt-summary dl { position: relative; margin: 0; }
+.receipt-summary dl > div { display: flex; justify-content: flex-end; align-items: baseline; gap: 14px; }
+.receipt-summary dd { margin: 0; min-width: 70px; text-align: right; font-weight: 700; overflow-wrap: anywhere; }
+.receipt-summary .receipt-total { margin-top: 8px; font-size: 22px; font-weight: 700; }
+.receipt-total dd { border-bottom: 2px solid #c59d53; }
+.receipt-footer { position: relative; height: 64px; }
+.receipt-footer-art { inset: 0; --art-y: -575px; }
+.receipt-contact {
+  position: absolute;
+  inset: 30px 58px auto 71px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  background: linear-gradient(90deg, #f3d9d6, #f4dad9 68%);
+}
+.receipt-contact svg { color: #8f5354; }
