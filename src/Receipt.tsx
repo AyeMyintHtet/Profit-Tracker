@@ -33,8 +33,7 @@ export function Receipt({ order, customer }: { order: Order; customer: string })
           <td>{line.quantity}x</td>
           <td><div>{line.product}</div>
             {line.variant && <div>{line.variant}</div>}
-            {line.description && <div>{line.description}</div>}
-            {!!line.roundUpMmk && <div>Round-up +{money(line.roundUpMmk, 'MMK')}</div>}</td>
+            {line.description && <div>{line.description}</div>}</td>
           <td>{amount(priceMmk)}</td>
         </tr>)}</tbody>
       </table>
@@ -45,7 +44,6 @@ export function Receipt({ order, customer }: { order: Order; customer: string })
       <dl>
         <div><dt>Subtotal:</dt><dd>{money(receipt.subtotal, 'MMK')}</dd></div>
         {receipt.discount > 0 && <div><dt>Discount:</dt><dd>−{money(receipt.discount, 'MMK')}</dd></div>}
-        {receipt.roundUp > 0 && <div><dt>Round-up:</dt><dd>+{money(receipt.roundUp, 'MMK')}</dd></div>}
         <div className="receipt-total"><dt>TOTAL:</dt><dd>{money(receipt.total, 'MMK')}</dd></div>
       </dl>
     </div>
