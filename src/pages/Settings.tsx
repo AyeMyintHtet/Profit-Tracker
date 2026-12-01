@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Download, HardDriveDownload, MonitorSmartphone, Smartphone, Upload } from 'lucide-react'
+import { Check, Download, HardDriveDownload, MonitorSmartphone, Smartphone, Type, Upload } from 'lucide-react'
 import { Back, PageTitle } from '../components'
-import { useInstall } from '../device'
+import { fontSizeRange, useInstall } from '../device'
+import type { useFontSize } from '../device'
 import { encodeBackup, readBackup } from '../backup'
 import type { Backup } from '../backup'
 import { importBackup, readRecords } from '../storage'
@@ -66,10 +67,21 @@ function Transfer() {
     {error && <p className="form-error" role="alert">{error}</p>}{status && <p className="success" role="status"><Check size={16} />{status}</p>}
   </section>
 }
-export function Settings() {
+export function Settings({ fontSize, changeFontSize }: ReturnType<typeof useFontSize>) {
   const device = useInstall()
   const [error, setError] = useState('')
   return <div className="detail-page"><Back to="/">Back</Back><PageTitle title="Settings" />
+    <section className="panel form-section font-setting">
+      <div className="font-setting-title"><h2><Type size={20} /><label htmlFor="font-size">Font size</label></h2>
+        <span aria-hidden="true">{fontSize}%</span></div>
+      <div>
+        <input id="font-size" type="range" list="font-size-marks" min={fontSizeRange.min} max={fontSizeRange.max} step={fontSizeRange.step}
+          value={fontSize} aria-valuetext={fontSize === fontSizeRange.normal ? 'Normal, 100%' : fontSize + '%'}
+          onChange={event => changeFontSize(event.currentTarget.valueAsNumber)} />
+        <datalist id="font-size-marks"><option value={fontSizeRange.normal} /></datalist>
+        <div className="font-scale-labels" aria-hidden="true"><span>Smaller</span><span>Normal</span><span>Larger</span></div>
+      </div>
+    </section>
     <Transfer />
     <section className="panel form-section"><h2><MonitorSmartphone size={20} />Home Screen app</h2>
       {device.installed ? <p className="success"><Check size={17} />Installed on this device</p> :

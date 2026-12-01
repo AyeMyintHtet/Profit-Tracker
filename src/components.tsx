@@ -1,7 +1,7 @@
-import { createContext, useContext, useId, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useId, useRef, useState } from 'react'
 import type { InputHTMLAttributes, ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { CheckCheck, ChevronLeft, Clock3, FilePenLine, Minus, Plus } from 'lucide-react'
+import { CheckCheck, ChevronLeft, Clock3, FilePenLine, Info, Minus, Plus } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { isShortOrderId } from './model'
 import type { Draft, DraftKind, Ledger, Order } from './model'
@@ -80,12 +80,48 @@ export function DraftList({ drafts }: { drafts: Draft[] }) {
 }
 
 export const IssueContext = createContext<InputIssue | null>(null)
+
+function FieldHelp({ id, label, text }: { id: string; label: string; text: string }) {
+  const container = useRef<HTMLSpanElement>(null)
+  const [state, setState] = useState<'closed' | 'preview' | 'pinned'>('closed')
+  const open = state !== 'closed'
+  useEffect(() => {
+    if (!open) return
+    const dismissOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !container.current?.contains(event.target)) setState('closed')
+    }
+    const dismissOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setState('closed') }
+    document.addEventListener('pointerdown', dismissOutside)
+    document.addEventListener('keydown', dismissOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside)
+      document.removeEventListener('keydown', dismissOnEscape)
+    }
+  }, [open])
+
+  function preview() { setState(current => current === 'pinned' ? current : 'preview') }
+  return <span ref={container} className="field-help" onBlur={() => setState('closed')}
+    onPointerEnter={event => { if (event.pointerType === 'mouse') preview() }}
+    onPointerLeave={event => {
+      if (event.pointerType === 'mouse' && !event.currentTarget.querySelector(':focus-visible')) {
+        setState(current => current === 'pinned' ? current : 'closed')
+      }
+    }}>
+    <button className="help-button" type="button" aria-label={'Help for ' + label} aria-describedby={id}
+      aria-expanded={open} aria-controls={id} onFocus={preview}
+      onClick={() => setState(current => current === 'pinned' ? 'closed' : 'pinned')}>
+      <Info size={16} aria-hidden="true" />
+    </button>
+    <span id={id} role="tooltip" className="field-tooltip" hidden={!open}>{text}</span>
+  </span>
+}
+
 type FieldProps = {
   name: string; label: string; value: string; onChange: (value: string) => void; unit?: string;
-  numeric?: NumberKind; hint?: string; required?: boolean; disabled?: boolean; type?: InputHTMLAttributes<HTMLInputElement>['type'];
+  numeric?: NumberKind; hint?: string; tooltip?: string; required?: boolean; disabled?: boolean; type?: InputHTMLAttributes<HTMLInputElement>['type'];
   placeholder?: string; list?: string; multiline?: boolean; autoComplete?: string; actions?: ReactNode; validationMessage?: string
 }
-export function Field({ name, label, value, onChange, unit, numeric, hint, required, disabled, type = 'text',
+export function Field({ name, label, value, onChange, unit, numeric, hint, tooltip, required, disabled, type = 'text',
   placeholder, list, multiline, autoComplete = 'off', actions, validationMessage }: FieldProps) {
   const id = useId()
   const [localError, setLocalError] = useState<{ value: string; message: string } | null>(null)
@@ -101,7 +137,7 @@ export function Field({ name, label, value, onChange, unit, numeric, hint, requi
   }
   const props = {
     id, name, value, placeholder, autoComplete, disabled, 'aria-required': required, 'aria-invalid': !!error,
-    'aria-describedby': error || hint ? id + '-info' : undefined, onBlur: blur,
+    'aria-describedby': error || hint ? id + '-info' : tooltip ? id + '-help' : undefined, onBlur: blur,
     onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       const next = e.target.value
       const formatError = numeric && numberInputError(next, numeric)
@@ -115,7 +151,9 @@ export function Field({ name, label, value, onChange, unit, numeric, hint, requi
       onChange(next)
     },
   }
-  return <div className="field"><label htmlFor={id}>{label}{unit && <span className="sr-only"> ({unit})</span>}</label>
+  const fieldLabel = <label htmlFor={id}>{label}{unit && <span className="sr-only"> ({unit})</span>}</label>
+  return <div className="field">{tooltip ? <div className="field-heading">{fieldLabel}
+    <FieldHelp id={id + '-help'} label={label} text={tooltip} /></div> : fieldLabel}
     <div className={'input-wrap' + (error ? ' invalid' : '')}>
       {multiline ? <textarea {...props} rows={2} /> : <input {...props} type={type} list={list}
         inputMode={inputMode} pattern={inputMode === 'numeric' ? '[0-9]*' : undefined}

@@ -1,6 +1,6 @@
 import { isShortOrderId } from './model.ts'
 import type { Order } from './model.ts'
-import { orderMmk, orderSubtotalMmk } from './ledger.ts'
+import { itemDelivery, itemTotalWithDelivery, orderDelivery, orderMmk, orderSubtotalMmk } from './ledger.ts'
 
 export function receiptData(order: Order, customer: string) {
   const number = `HC-${isShortOrderId(order.id) ? order.id : String(order.number).padStart(4, '0')}`
@@ -15,10 +15,15 @@ export function receiptData(order: Order, customer: string) {
     if (bytesLeft < 0) break
     filenameCustomer += character
   }
-  const shipping = order.deliveryMmk ?? 0
+  const shipping = orderDelivery(order).chargedMmk
   const discount = order.discountMmk ?? 0
+  const roundUp = order.roundUpMmk ?? 0
+  const subtotal = orderSubtotalMmk(order) + shipping
   const total = orderMmk(order)
-  return { number, filename: (filenameCustomer.trimEnd() || 'Customer') + suffix, shipping, subtotal: orderSubtotalMmk(order), discount, total }
+  const items = order.lines.map((line, index) => ({
+    line, priceMmk: itemTotalWithDelivery(line, itemDelivery(order, index)).totalMmk,
+  }))
+  return { number, filename: (filenameCustomer.trimEnd() || 'Customer') + suffix, items, shipping, subtotal, discount, roundUp, total }
 }
 
 export function receiptScale(width: number, height: number) {

@@ -44,12 +44,14 @@ export function readNumber(raw: string, kind: NumberKind, field: string, require
 
 export function readQuote(line: DraftLine): Quote {
   const key = line.id + '.'
+  const roundUpMmk = readNumber(line.roundUpMmk ?? '', 'mmk', key + 'roundUpMmk')
   return {
     itemThb: readNumber(line.itemThb, 'thb', key + 'itemThb'),
     itemMmk: readNumber(line.itemMmk, 'mmk', key + 'itemMmk'),
     cargoThb: readNumber(line.cargoThb, 'thb', key + 'cargoThb'),
     cargoMmk: readNumber(line.cargoMmk, 'mmk', key + 'cargoMmk'),
     rate: readNumber(line.rate, 'rate', key + 'rate'),
+    ...(roundUpMmk ? { roundUpMmk } : {}),
   }
 }
 
@@ -66,9 +68,13 @@ function quotedTotals(quote: Quote, quantity: number, prefix: string) {
   if (quote.cargoThb !== null || quote.cargoMmk !== null) parts.push(quotedPair(quote.cargoThb, quote.cargoMmk, quote.rate))
   const mmk = parts.flatMap(p => p.mmk === null ? [] : [p.mmk])
   const thb = parts.flatMap(p => p.thb === null ? [] : [p.thb])
-  const totalMmk = mmk.length === parts.length ? Decimal.sum(...mmk).times(quantity).toDecimalPlaces(0).toNumber() : null
-  const totalThb = thb.length ? Decimal.sum(...thb).times(quantity).toDecimalPlaces(2).toNumber() : null
+  const roundUp = quote.roundUpMmk ?? 0
+  if (roundUp && !quote.rate) throw new InputIssue('quotedRate', 'Enter the quoted exchange rate for the item round-up.')
+  const roundUpThb = roundUp && quote.rate ? mmkToThb(roundUp, quote.rate) : 0
+  const totalMmk = mmk.length === parts.length ? Decimal.sum(...mmk).times(quantity).toDecimalPlaces(0).plus(roundUp).toNumber() : null
+  const totalThb = thb.length ? Decimal.sum(...thb).times(quantity).toDecimalPlaces(2).plus(roundUpThb).toNumber() : null
   if ((totalMmk !== null && !Number.isSafeInteger(totalMmk)) || (totalThb !== null && totalThb > Number.MAX_SAFE_INTEGER / 100)) {
+    if (roundUp) throw new InputIssue(prefix + 'roundUpMmk', 'The round-up would make the item total too large.')
     throw new InputIssue(prefix + 'quantity', 'The line total is too large.')
   }
   return { totalMmk, totalThb, thbPartial: thb.length > 0 && thb.length < parts.length }
@@ -114,16 +120,17 @@ export function draftLineProfit(line: DraftLine, stock?: UnitCosts): { value: nu
       ? { value, error: stock ? 'Complete the purchase costs in Stock.' : 'Complete the purchase costs for this item.' }
       : { value }
   } catch (issue) {
-    const error = issue instanceof InputIssue && issue.field === prefix + 'rate' ? 'Enter a valid quoted exchange rate.' : undefined
+    const error = issue instanceof InputIssue && issue.field === 'quotedRate' ? issue.message :
+      issue instanceof InputIssue && issue.field === prefix + 'rate' ? 'Enter a valid quoted exchange rate.' : undefined
     return { value: null, error }
   }
 }
 
-export function deliveryChargeMmk(deliveryThb: number, rate: number | null) {
+export function deliveryChargeMmk(deliveryThb: number, rate: number | null, field = 'deliveryThb') {
   if (deliveryThb === 0) return 0
   if (rate === null) throw new InputIssue('quotedRate', 'Enter the quoted exchange rate to calculate delivery in MMK.')
   const amount = new Decimal(deliveryThb).times(rate).toDecimalPlaces(0).toNumber()
-  if (!Number.isSafeInteger(amount)) throw new InputIssue('deliveryThb', 'The delivery amount is too large in MMK.')
+  if (!Number.isSafeInteger(amount)) throw new InputIssue(field, 'The delivery amount is too large in MMK.')
   return amount
 }
 
@@ -131,9 +138,9 @@ export function mmkToThb(mmk: number, rate: number) {
   return new Decimal(mmk).div(rate).toDecimalPlaces(2).toNumber()
 }
 
-export function orderProfitAfterDelivery(lineProfits: (number | null)[], deliveryThb: number | null | undefined, chargedThb = 0, discountThb: number | null = 0) {
-  if (deliveryThb == null || discountThb === null || !lineProfits.every(profit => profit !== null)) return null
-  return sum([...lineProfits, chargedThb, -deliveryThb, -discountThb])
+export function orderProfitAfterDelivery(lineProfits: (number | null)[], deliveryThb: number | null | undefined, chargedThb = 0, adjustmentThb: number | null = 0) {
+  if (deliveryThb == null || adjustmentThb === null || !lineProfits.every(profit => profit !== null)) return null
+  return sum([...lineProfits, chargedThb, -deliveryThb, adjustmentThb])
 }
 
 export function sum(values: number[]) {

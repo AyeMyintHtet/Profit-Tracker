@@ -29,12 +29,13 @@ export function Receipt({ order, customer }: { order: Order; customer: string })
       <table>
         <colgroup><col className="receipt-quantity" /><col /><col className="receipt-price" /></colgroup>
         <thead><tr><th aria-label="Quantity" /><th scope="col">Item</th><th scope="col">Price(mmk)</th></tr></thead>
-        <tbody>{order.lines.map(line => <tr key={line.id}>
+        <tbody>{receipt.items.map(({ line, priceMmk }) => <tr key={line.id}>
           <td>{line.quantity}x</td>
           <td><div>{line.product}</div>
             {line.variant && <div>{line.variant}</div>}
-            {line.description && <div>{line.description}</div>}</td>
-          <td>{amount(line.totalMmk)}</td>
+            {line.description && <div>{line.description}</div>}
+            {!!line.roundUpMmk && <div>Round-up +{money(line.roundUpMmk, 'MMK')}</div>}</td>
+          <td>{amount(priceMmk)}</td>
         </tr>)}</tbody>
       </table>
     </div>
@@ -43,8 +44,8 @@ export function Receipt({ order, customer }: { order: Order; customer: string })
       <ReceiptArtwork className="receipt-summary-art right" />
       <dl>
         <div><dt>Subtotal:</dt><dd>{money(receipt.subtotal, 'MMK')}</dd></div>
-        <div><dt>Shipping:</dt><dd>{money(receipt.shipping, 'MMK')}</dd></div>
         {receipt.discount > 0 && <div><dt>Discount:</dt><dd>−{money(receipt.discount, 'MMK')}</dd></div>}
+        {receipt.roundUp > 0 && <div><dt>Round-up:</dt><dd>+{money(receipt.roundUp, 'MMK')}</dd></div>}
         <div className="receipt-total"><dt>TOTAL:</dt><dd>{money(receipt.total, 'MMK')}</dd></div>
       </dl>
     </div>

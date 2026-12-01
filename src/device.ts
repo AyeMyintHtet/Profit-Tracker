@@ -1,4 +1,35 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react'
+
+export const fontSizeRange = { min: 75, max: 125, step: 5, normal: 100 } as const
+const fontSizeKey = 'profit-tracker.font-size'
+
+function savedFontSize() {
+  try {
+    const size = Number(window.localStorage.getItem(fontSizeKey))
+    if (size >= fontSizeRange.min && size <= fontSizeRange.max && size % fontSizeRange.step === 0) return size
+  } catch { /* Use the default when device storage is unavailable. */ }
+  return fontSizeRange.normal
+}
+
+export function useFontSize() {
+  const [fontSize, setFontSize] = useState(savedFontSize)
+  useLayoutEffect(() => {
+    document.documentElement.style.setProperty('--font-scale', String(fontSize / 100))
+  }, [fontSize])
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key === fontSizeKey || event.key === null) setFontSize(savedFontSize())
+    }
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [])
+  function changeFontSize(size: number) {
+    setFontSize(size)
+    try { window.localStorage.setItem(fontSizeKey, String(size)) }
+    catch { /* The selected size still applies for this session. */ }
+  }
+  return { fontSize, changeFontSize }
+}
 
 // Mobile keyboards can shrink only the visual viewport. Leave enough scroll space for the form actions.
 export function useKeyboardInset() {

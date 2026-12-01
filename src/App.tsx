@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect } from 'react'
 import { Link, NavLink, Route, Routes, useLocation, useNavigationType } from 'react-router-dom'
 import { Boxes, CloudOff, LayoutDashboard, Settings2, ShoppingBag } from 'lucide-react'
 import { TrackerProvider, useOnline } from './session'
+import { useFontSize } from './device'
 import { Overview } from './pages/Overview'
 import { OrderDetail, Orders, StockDetail, StockPage, Transactions, Missing } from './pages/Records'
 import { Entry } from './pages/Entry'
@@ -13,7 +14,7 @@ function Navigation({ mobile = false }: { mobile?: boolean }) {
       <NavLink key={tab.url} to={tab.url} end={tab.url === '/'} className={({ isActive }) => isActive ? 'active' : ''}>
         <tab.icon size={19} strokeWidth={1.8} /><span>{tab.label}</span></NavLink>)}</nav>
 }
-function Workspace() {
+function Workspace(fontPreference: ReturnType<typeof useFontSize>) {
   const location = useLocation()
   const navType = useNavigationType()
   const online = useOnline()
@@ -36,7 +37,10 @@ function Workspace() {
         <Route path="/orders/:id" element={<OrderDetail />} /><Route path="/stock" element={<StockPage />} />
         <Route path="/stock/:id" element={<StockDetail />} /><Route path="/expenses" element={<Transactions kind="expense" />} />
         <Route path="/exchanges" element={<Transactions kind="exchange" />} /><Route path="/draft/:id" element={<Entry />} />
-        <Route path="/settings" element={<Settings />} /><Route path="*" element={<Missing />} /></Routes>
+        <Route path="/settings" element={<Settings {...fontPreference} />} /><Route path="*" element={<Missing />} /></Routes>
     </main>{!editing && <Navigation mobile />}</div>
 }
-export default function App() { return <TrackerProvider><Workspace /></TrackerProvider> }
+export default function App() {
+  const fontPreference = useFontSize()
+  return <TrackerProvider><Workspace {...fontPreference} /></TrackerProvider>
+}

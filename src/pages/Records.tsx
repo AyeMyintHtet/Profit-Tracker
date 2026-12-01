@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { ArrowLeftRight, Box, Boxes, CircleDollarSign, ClipboardList, FileSearch, PackageOpen, Pencil, ReceiptText, ShoppingBag, Truck } from 'lucide-react'
+import { ArrowLeftRight, Box, Boxes, CircleDollarSign, ClipboardList, FileSearch, PackageOpen, Pencil, ReceiptText, ShoppingBag } from 'lucide-react'
 import { useTracker } from '../session'
-import { dashboard, onHand, orderMmk, orderProfitThb, orderRate, orderThb, stockValue } from '../ledger'
+import { dashboard, itemDelivery, itemTotalWithDelivery, onHand, orderMmk, orderProfitThb, orderRate, orderThb, stockValue } from '../ledger'
 import { amount, formatUnitQuote, money } from '../money'
 import { Back, Create, customerName, DraftList, Empty, Field, OrderRow, orderNumber, PageTitle, Payment, shortDate } from '../components'
 import { ReceiptDownload } from '../ReceiptDownload'
@@ -54,18 +54,21 @@ export function OrderDetail() {
     <div className={'subtotal line-profit' + (profit !== null && profit < 0 ? ' line-profit-alert' : '')}>
       <span>Order profit</span><strong>{money(profit, 'THB')}</strong>
     </div>
-    <section className="panel form-section"><h2><Truck size={19} />Delivery</h2>
-      <dl className="facts"><div><dt>Actual delivery cost</dt><dd>{order.deliveryThb == null ? 'Pending' : money(order.deliveryThb, 'THB')}</dd></div>
-        {order.deliveryMmk !== undefined && order.deliveryThb != null && <div><dt>Final delivery cost charged</dt><dd>{money(order.deliveryMmk, 'MMK')}</dd></div>}</dl>
-    </section>
     <section className="panel"><div className="section-head"><h2><ShoppingBag size={19} />Order items</h2><span className="count">{order.lines.length}</span></div>
-      {order.lines.map(line => <article className="item-detail" key={line.id}><div className="spread"><h3>{line.product}</h3>
-        <strong>{money(line.totalMmk, 'MMK')}</strong></div>
-        <p className="muted">{[line.variant, 'Qty ' + line.quantity].filter(Boolean).join(' · ')}</p>
-        {line.description && <p className="description">{line.description}</p>}
-        <dl className="facts compact"><div><dt>Item / unit</dt><dd>{formatUnitQuote(line.itemThb, line.itemMmk, line.rate)}</dd></div>
-          <div><dt>Total</dt><dd>{money(line.totalThb, 'THB')}{line.thbPartial && ' (partial)'} / {money(line.totalMmk, 'MMK')}</dd></div></dl>
-      </article>)}</section></div>
+      {order.lines.map((line, index) => {
+        const delivery = itemDelivery(order, index)
+        const total = itemTotalWithDelivery(line, delivery)
+        return <article className="item-detail" key={line.id}>
+          <div className="spread"><h3>{line.product}</h3><strong>{money(total.totalMmk, 'MMK')}</strong></div>
+          <p className="muted">{[line.variant, 'Qty ' + line.quantity].filter(Boolean).join(' · ')}</p>
+          {line.description && <p className="description">{line.description}</p>}
+          <dl className="facts compact"><div><dt>Item / unit</dt><dd>{formatUnitQuote(line.itemThb, line.itemMmk, line.rate)}</dd></div>
+            <div><dt>Delivery</dt><dd>{delivery.deliveryThb === null ? 'Pending' : money(delivery.deliveryThb, 'THB')}
+              {delivery.deliveryThb !== null && delivery.deliveryMmk !== undefined && ' / ' + money(delivery.deliveryMmk, 'MMK')}</dd></div>
+            {!!line.roundUpMmk && <div><dt>Round-up</dt><dd>+{money(line.roundUpMmk, 'MMK')}</dd></div>}
+            <div><dt>Total</dt><dd>{money(total.totalThb, 'THB')}{total.thbPartial && ' (partial)'} / {money(total.totalMmk, 'MMK')}</dd></div></dl>
+        </article>
+      })}</section></div>
 }
 
 export function StockPage() {

@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { draftSchema, ledgerSchema } from './model.ts'
 import type { Records } from './model.ts'
-import { dashboard, onHand, orderEditContext, orderMmk, orderRate, orderSubtotalMmk } from './ledger.ts'
+import { dashboard, onHand, orderDelivery, orderEditContext, orderMmk, orderRate, orderSubtotalMmk, orderThb } from './ledger.ts'
 import { deliveryChargeMmk, lineTotals, sum } from './money.ts'
 
 const schema = z.object({
@@ -27,16 +27,21 @@ export function validateBackup(value: unknown): Backup {
   const invalid = () => { throw new Error('The backup contains inconsistent stock, prices or balances.') }
   for (const order of ledger.orders) {
     unique(order.lines.map(line => line.id))
-    const grossMmk = sum([orderSubtotalMmk(order), order.deliveryMmk ?? 0])
-    if (!customers.has(order.customerId) || !Number.isSafeInteger(grossMmk) || order.leftMmk > orderMmk(order)) invalid()
+    const grossMmk = sum([orderSubtotalMmk(order), orderDelivery(order).chargedMmk])
+    const total = orderMmk(order)
+    if (!customers.has(order.customerId) || !Number.isSafeInteger(grossMmk) || !Number.isSafeInteger(total) ||
+      (order.discountMmk ?? 0) > grossMmk || order.leftMmk > total) invalid()
     const rate = orderRate(order.lines.map(line => line.rate))
-    if (order.discountMmk && (rate == null || order.lines.some(line => line.totalThb === null || line.thbPartial))) invalid()
+    if ((order.discountMmk || order.roundUpMmk) && (rate == null || order.lines.some(line => line.totalThb === null || line.thbPartial))) invalid()
+    if ((order.roundUpMmk || order.lines.some(line => line.roundUpMmk)) && (orderThb(order).value ?? 0) > Number.MAX_SAFE_INTEGER / 100) invalid()
     if (order.deliveryMmk !== undefined) {
       if (order.deliveryThb && rate === undefined) invalid()
       if (order.deliveryMmk !== deliveryChargeMmk(order.deliveryThb ?? 0, rate ?? null)) invalid()
     }
     for (const line of order.lines) {
       if (!stock.has(line.stockId)) invalid()
+      if (line.deliveryMmk !== undefined && (line.deliveryThb === undefined ||
+        line.deliveryMmk !== deliveryChargeMmk(line.deliveryThb ?? 0, line.rate))) invalid()
       const totals = lineTotals(line, line.quantity)
       if (totals.totalMmk !== line.totalMmk || totals.totalThb !== line.totalThb || totals.thbPartial !== line.thbPartial) invalid()
     }

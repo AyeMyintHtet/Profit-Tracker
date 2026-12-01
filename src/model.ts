@@ -11,6 +11,7 @@ const cost = { buyThb: thb.nullable(), actualCargoThb: thb.nullable() }
 const quote = {
   itemThb: thb.nullable(), itemMmk: whole.nullable(),
   cargoThb: thb.nullable(), cargoMmk: whole.nullable(), rate,
+  roundUpMmk: whole.optional(),
 }
 export const stockSchema = z.object({
   id, date, ...description, ...cost, quantity: whole.positive(),
@@ -18,10 +19,11 @@ export const stockSchema = z.object({
 const saleLineSchema = z.object({
   id, stockId: id, ...description, ...quote, quantity: whole.positive(),
   totalMmk: whole, totalThb: thb.nullable(), thbPartial: z.boolean(),
+  deliveryThb: thb.nullable().optional(), deliveryMmk: whole.optional(),
 })
 export const orderSchema = z.object({
   id, customerId: id, number: whole.positive(), date, lines: z.array(saleLineSchema).min(1),
-  leftMmk: whole, deliveryThb: thb.nullable().optional(), deliveryMmk: whole.optional(), discountMmk: whole.optional(),
+  leftMmk: whole, deliveryThb: thb.nullable().optional(), deliveryMmk: whole.optional(), discountMmk: whole.optional(), roundUpMmk: whole.optional(),
 })
 export const ledgerSchema = z.object({
   customers: z.array(z.object({ id, name: z.string().trim().min(1) })),
@@ -38,10 +40,11 @@ const itemInputs = {
 }
 const draftLineSchema = z.object({
   id, stockId: text, ...itemInputs, itemThb: text, itemMmk: text, cargoThb: text, cargoMmk: text, rate: text,
+  deliveryThb: text.optional(), chargeDelivery: z.boolean().optional(), roundUpMmk: text.optional(),
 })
 const orderInputs = {
   customer: text, lines: z.array(draftLineSchema).min(1), payment: z.enum(['unpaid', 'partial', 'paid']), left: text,
-  deliveryThb: text.optional(), quotedRate: text.optional(), chargeDelivery: z.boolean().optional(), discountMmk: text.optional(),
+  deliveryThb: text.optional(), quotedRate: text.optional(), chargeDelivery: z.boolean().optional(), discountMmk: text.optional(), roundUpMmk: text.optional(),
 }
 export const draftSchema = z.discriminatedUnion('kind', [
   z.object({ ...draftBase, kind: z.literal('order'), ...orderInputs }),
@@ -62,7 +65,7 @@ export type DraftLine = z.infer<typeof draftLineSchema>
 export type DraftKind = Draft['kind']
 export type DraftOf<K extends DraftKind> = Extract<Draft, { kind: K }>
 export type Records = { ledger: Ledger; drafts: Draft[] }
-export type Quote = Pick<SaleLine, 'itemThb' | 'itemMmk' | 'cargoThb' | 'cargoMmk' | 'rate'>
+export type Quote = Pick<SaleLine, 'itemThb' | 'itemMmk' | 'cargoThb' | 'cargoMmk' | 'rate' | 'roundUpMmk'>
 export const emptyLedger = (): Ledger => ({ customers: [], stock: [], orders: [], expenses: [], exchanges: [] })
 
 export function newId() {
@@ -95,6 +98,6 @@ export function today() {
 export function blankLine(): DraftLine {
   return {
     id: newId(), stockId: '', product: '', variant: '', description: '', quantity: '1',
-    buyThb: '', actualCargoThb: '0', itemThb: '', itemMmk: '', cargoThb: '', cargoMmk: '', rate: '',
+    buyThb: '', actualCargoThb: '0', itemThb: '', itemMmk: '', cargoThb: '', cargoMmk: '', rate: '', deliveryThb: '',
   }
 }

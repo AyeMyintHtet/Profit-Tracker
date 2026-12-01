@@ -168,20 +168,36 @@ test('line profit includes cargo and quantity and uses THB costs and the quoted 
   assert.match(draftLineProfit(fromStock, { buyThb: 125, actualCargoThb: null }).error ?? '', /costs in Stock/)
 })
 
-test('one quoted rate and one delivery cost apply to a multi-item order', () => {
+test('each item charges its own delivery once across all units at the quoted order rate', () => {
   const book = emptyLedger()
-  const draft = { ...makeDraft('order', book), customer: 'May', quotedRate: '100', deliveryThb: '10' }
-  Object.assign(draft.lines[0], { product: 'Bag', quantity: '2', itemThb: '50', buyThb: '30' })
-  draft.lines.push({ ...blankLine(), product: 'Scarf', itemMmk: '30000', buyThb: '200' })
+  const draft = { ...makeDraft('order', book), customer: 'May', quotedRate: '100' }
+  Object.assign(draft.lines[0], { product: 'Bag', quantity: '2', itemThb: '50', buyThb: '30', deliveryThb: '6.25' })
+  draft.lines.push({ ...blankLine(), product: 'Scarf', itemMmk: '30000', buyThb: '200', deliveryThb: '3.75' })
   const posted = postDraft(book, draft)
   const [order] = posted.orders
   assert.deepEqual(order.lines.map(line => [line.rate, line.totalThb]), [[100, 100], [100, 300]])
-  assert.equal(order.deliveryMmk, 1000)
+  assert.deepEqual(order.lines.map(line => [line.deliveryThb, line.deliveryMmk]), [[6.25, 625], [3.75, 375]])
+  const receipt = receiptData(order, 'May')
+  assert.deepEqual(receipt.items.map(item => item.priceMmk), [10625, 30375])
+  assert.equal(receipt.subtotal, 41000)
   assert.equal(orderMmk(order), 41000)
   assert.equal(order.leftMmk, 41000)
   assert.deepEqual(orderThb(order), { value: 410, partial: false })
   assert.equal(dashboard(posted).sellThb, 410)
   assert.equal(orderProfitThb(posted, order), 140)
+  const edit = makeDraft('editOrder', posted, order.id)
+  assert.deepEqual(edit.lines.map(line => line.deliveryThb), ['6.25', '3.75'])
+  edit.lines[0].deliveryThb = ''
+  const pending = postDraft(posted, edit)
+  assert.equal(orderProfitThb(pending, pending.orders[0]), null)
+  assert.equal(dashboard(pending).deliveryCostsThb, 3.75)
+  edit.lines[0].deliveryThb = '0'
+  const edited = postDraft(posted, edit)
+  assert.equal(orderProfitThb(edited, edited.orders[0]), 140)
+  assert.equal(orderMmk(edited.orders[0]), 40375)
+  assert.equal(dashboard(edited).deliveryCostsThb, 3.75)
+  edit.lines = edit.lines.slice(1)
+  assert.equal(orderMmk(postDraft(posted, edit).orders[0]), 30375)
   const paid = postDraft(posted, { ...makeDraft('balance', posted, order.id), left: '0' })
   assert.equal(dashboard(paid).finalMmk, 41000)
   assert.deepEqual(readBackup(encodeBackup({ ledger: paid, drafts: [] })).ledger, paid)
@@ -202,9 +218,9 @@ test('one quoted rate and one delivery cost apply to a multi-item order', () => 
 
 test('order discounts reduce payment, sales and profit and appear separately on the receipt', () => {
   const book = emptyLedger()
-  const draft = { ...makeDraft('order', book), customer: 'May', quotedRate: '100', deliveryThb: '10',
+  const draft = { ...makeDraft('order', book), customer: 'May', quotedRate: '100',
     discountMmk: '1500', payment: 'partial' as const, left: '2000' }
-  Object.assign(draft.lines[0], { product: 'Bag', quantity: '2', itemThb: '50', buyThb: '30' })
+  Object.assign(draft.lines[0], { product: 'Bag', quantity: '2', itemThb: '50', buyThb: '30', deliveryThb: '10' })
   const saved = postDraft(book, draft)
   const [order] = saved.orders
   assert.equal(order.lines[0].totalMmk, 10000)
@@ -216,7 +232,7 @@ test('order discounts reduce payment, sales and profit and appear separately on 
   assert.equal(dashboard(saved).sellThb, 95)
   assert.equal(dashboard(saved).finalMmk, 7500)
   const { subtotal, shipping, discount, total } = receiptData(order, 'May')
-  assert.deepEqual({ subtotal, shipping, discount, total }, { subtotal: 10000, shipping: 1000, discount: 1500, total: 9500 })
+  assert.deepEqual({ subtotal, shipping, discount, total }, { subtotal: 11000, shipping: 1000, discount: 1500, total: 9500 })
 
   const edit = makeDraft('editOrder', saved, order.id)
   assert.equal(edit.discountMmk, '1500')
@@ -240,17 +256,59 @@ test('order discounts reduce payment, sales and profit and appear separately on 
   assert.throws(() => readBackup(encodeBackup({ ledger: saved, drafts: [] })), /inconsistent/)
 })
 
+test('each item round-up applies once across its units and follows the item through receipts, edits and restore', () => {
+  const book = emptyLedger()
+  const draft = { ...makeDraft('order', book), customer: 'May', quotedRate: '100' }
+  Object.assign(draft.lines[0], { product: 'Bag', quantity: '3', itemMmk: '12961', buyThb: '60', deliveryThb: '1', roundUpMmk: '17' })
+  draft.lines.push({ ...blankLine(), product: 'Scarf', quantity: '2', itemMmk: '1499', buyThb: '5', deliveryThb: '0', roundUpMmk: '2' })
+  const posted = postDraft(book, draft)
+  const [order] = posted.orders
+  assert.equal(orderMmk(order), 42000)
+  assert.equal(order.leftMmk, 42000)
+  assert.equal(orderThb(order).value, 420)
+  assert.equal(orderProfitThb(posted, order), 229)
+  const receipt = receiptData(order, 'May')
+  assert.deepEqual(receipt.items.map(item => [item.priceMmk, item.line.roundUpMmk]), [[39000, 17], [3000, 2]])
+  assert.deepEqual([receipt.subtotal, receipt.roundUp, receipt.total], [42000, 0, 42000])
+  const edit = makeDraft('editOrder', posted, order.id)
+  assert.deepEqual(edit.lines.map(line => line.roundUpMmk), ['17', '2'])
+  const backup = readBackup(encodeBackup({ ledger: posted, drafts: [edit] }))
+  assert.deepEqual(backup.drafts, [edit])
+  assert.equal(orderMmk(backup.ledger.orders[0]), 42000)
+  const discounted = postDraft(backup.ledger, { ...edit, discountMmk: '1000' })
+  assert.equal(orderMmk(discounted.orders[0]), 41000)
+  assert.equal(orderProfitThb(discounted, discounted.orders[0]), 219)
+  const paid = postDraft(discounted, { ...makeDraft('balance', discounted, order.id), left: '0' })
+  assert.equal(dashboard(paid).finalMmk, 41000)
+  assert.equal(dashboard(paid).sellThb, 410)
+  for (const roundUpMmk of ['', '0']) {
+    edit.lines[0].roundUpMmk = roundUpMmk
+    const cleared = postDraft(posted, edit).orders[0]
+    assert.deepEqual(receiptData(cleared, 'May').items.map(item => item.priceMmk), [38983, 3000])
+    assert.equal(cleared.leftMmk, 41983)
+  }
+  assert.equal(orderMmk(postDraft(posted, { ...edit, lines: edit.lines.slice(1) }).orders[0]), 3000)
+  for (const roundUpMmk of ['-1', '0.5', String(Number.MAX_SAFE_INTEGER)]) {
+    draft.lines[1].roundUpMmk = roundUpMmk
+    assert.throws(() => postDraft(book, draft), error => error instanceof InputIssue && error.field === draft.lines[1].id + '.roundUpMmk')
+  }
+})
+
 test('earlier delivery expenses preserve quoted totals until delivery is edited', () => {
   const stock = { ...makeDraft('stock', emptyLedger()), product: 'Bag', quantity: '3', buyThb: '70' }
   let book = postDraft(emptyLedger(), stock)
   assert.deepEqual(dashboard(book).invest, { value: 210, partial: false })
 
-  const first = { ...makeDraft('order', book, stock.id), customer: 'May', deliveryThb: '25.25' }
+  const first = { ...makeDraft('order', book, stock.id), customer: 'May' }
   Object.assign(first.lines[0], { quantity: '2', itemThb: '100', cargoThb: '20', rate: '100' })
   first.lines.push({ ...blankLine(), product: 'Scarf', buyThb: '20', itemThb: '30', rate: '100' })
   book = postDraft(book, first)
   book.orders[0].id = first.id
-  delete book.orders[0].deliveryMmk
+  for (const line of book.orders[0].lines) {
+    delete line.deliveryThb
+    delete line.deliveryMmk
+  }
+  book.orders[0].deliveryThb = 25.25
   book.orders[0].leftMmk = 27000
   assert.equal(orderProfitThb(book, book.orders[0]), 84.75)
   book = postDraft(book, makeDraft('editOrder', book, book.orders[0].id))
@@ -261,13 +319,14 @@ test('earlier delivery expenses preserve quoted totals until delivery is edited'
   const next = { ...makeDraft('order', book, stock.id), customer: 'Lin' }
   Object.assign(next.lines[0], { itemThb: '100', cargoThb: '20', rate: '100' })
   book = postDraft(book, next)
-  assert.equal(book.orders[1].deliveryThb, null)
+  assert.equal(book.orders[1].lines[0].deliveryThb, null)
   assert.equal(orderProfitThb(book, book.orders[1]), null)
   const edit = makeDraft('editOrder', book, book.orders[1].id)
-  book = postDraft(book, { ...edit, deliveryThb: '9', chargeDelivery: true })
+  Object.assign(edit.lines[0], { deliveryThb: '9', chargeDelivery: true })
+  book = postDraft(book, edit)
 
   const { ledger: restored } = readBackup(encodeBackup({ ledger: book, drafts: [] }))
-  assert.equal(restored.orders[0].deliveryThb, 25.25)
+  assert.equal(restored.orders[0].lines[0].deliveryThb, 25.25)
   assert.equal(orderMmk(restored.orders[1]), 10900)
   assert.equal(orderProfitThb(restored, restored.orders[1]), 30)
   assert.equal(dashboard(restored).deliveryCostsThb, 34.25)

@@ -1,11 +1,11 @@
 import { useContext, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, ReactNode } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeftRight, Box, Check, ChevronDown, ChevronUp, CircleDollarSign, ClipboardList, CloudOff, FilePenLine, Package, Plus, ReceiptText, Trash2, Truck, UserRound, Wallet } from 'lucide-react'
+import { ArrowLeftRight, Box, Check, ChevronDown, ChevronUp, CircleDollarSign, ClipboardList, CloudOff, FilePenLine, Package, Plus, ReceiptText, Trash2, UserRound, Wallet } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { blankLine } from '../model'
 import type { Draft, DraftLine, DraftOf, Ledger, Order, Stock } from '../model'
-import { dashboard, draftDeliveryPricing, draftDiscountPricing, draftOrderRate, onHand, orderEditContext, orderMmk, pricedDraftLines } from '../ledger'
+import { dashboard, draftDeliveryPricing, draftOrderPricing, draftOrderRate, itemTotalWithDelivery, onHand, orderEditContext, orderMmk, pricedDraftLines, summarizeDelivery, withItemCharges } from '../ledger'
 import { draftLineProfit, draftLineTotals, InputIssue, money, orderProfitAfterDelivery, readNumber, sum } from '../money'
 import { confirmDraft, discardDraft, saveDraft } from '../storage'
 import { errorMessage, useOnline, useTracker } from '../session'
@@ -13,11 +13,12 @@ import { Back, customerName, Field, IssueContext, kindLabels, orderNumber, PageT
 import { Missing } from './Records'
 import { useKeyboardInset } from '../device'
 
-function Section({ title, icon: Icon, children, action, matchesField }: {
-  title: string; icon: LucideIcon; children: ReactNode; action?: ReactNode; matchesField?: (field: string) => boolean
+function Section({ title, collapsedTitle = title, icon: Icon, children, action, matchesField }: {
+  title: string; collapsedTitle?: string; icon: LucideIcon; children: ReactNode; action?: ReactNode; matchesField?: (field: string) => boolean
 }) {
   const id = useId()
   const [expanded, setExpanded] = useState(true)
+  const heading = expanded ? title : collapsedTitle
   const issue = useContext(IssueContext)
   const hasIssue = !!issue && !!matchesField?.(issue.field)
   useLayoutEffect(() => {
@@ -25,9 +26,9 @@ function Section({ title, icon: Icon, children, action, matchesField }: {
   }, [hasIssue])
 
   return <section className="panel form-section">
-    <div className="section-head bare"><h2><Icon size={19} />{title}</h2>
+    <div className="section-head bare"><h2><Icon size={19} />{heading}</h2>
       {matchesField ? <div className="button-row">{action}
-        <button type="button" className="icon-button" aria-label={`${expanded ? 'Collapse' : 'Expand'} ${title}`}
+        <button type="button" className="icon-button" aria-label={`${expanded ? 'Collapse' : 'Expand'} ${heading}`}
           aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(!expanded)}>
           {expanded ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
         </button></div> : action}
@@ -56,18 +57,22 @@ function QuoteSubtotal({ label, totals }: { label: string; totals: ReturnType<ty
     <strong>{money(totals?.totalThb ?? null, 'THB')}{totals?.thbPartial && ' (partial)'} / {money(totals?.totalMmk ?? null, 'MMK')}</strong>
   </div>
 }
-function LineEditor({ line, index, stock, available, quantity, totals, profit, change, remove }: {
+function LineEditor({ line, index, stock, available, quantity, totals, profit, delivery, change, remove }: {
   line: DraftLine; index: number; stock: Stock[]; available: (stockId: string) => number; quantity: number | null;
   totals: ReturnType<typeof preview>; profit: ReturnType<typeof draftLineProfit>;
+  delivery: ReturnType<typeof draftDeliveryPricing>;
   change: (patch: Partial<DraftLine>) => void; remove?: () => void
 }) {
   const id = useId()
   const prefix = line.id + '.'
   const selected = stock.find(item => item.id === line.stockId)
+  const itemTitle = 'Item ' + (index + 1)
+  const { product, variant } = selected ?? line
+  const collapsedTitle = [product.trim() || itemTitle, variant.trim()].filter(Boolean).join(' · ')
   const stockOptions = stock.map(item => ({ item, available: available(item.id) }))
     .filter(option => option.available > 0 || option.item.id === line.stockId)
   const stockLimit = selected ? available(selected.id) : undefined
-  return <Section title={'Item ' + (index + 1)} icon={Package} matchesField={field => field.startsWith(prefix)}
+  return <Section title={itemTitle} collapsedTitle={collapsedTitle} icon={Package} matchesField={field => field.startsWith(prefix)}
     action={remove && <button type="button" className="icon-button" aria-label={'Remove item ' + (index + 1)} onClick={remove}><Trash2 size={18} /></button>}>
     <div className="field"><label htmlFor={id}>Item source</label><select id={id} name={prefix + 'stockId'} value={line.stockId}
       onChange={e => change({ stockId: e.target.value })}><option value="">Buy for this order</option>
@@ -84,8 +89,16 @@ function LineEditor({ line, index, stock, available, quantity, totals, profit, c
       disabled={!!line.itemMmk.trim() && !line.itemThb.trim()} onChange={itemThb => change({ itemThb })} />
       <Field name={prefix + 'itemMmk'} label="Item price" numeric="mmk" unit="MMK" value={line.itemMmk}
         disabled={!!line.itemThb.trim() && !line.itemMmk.trim()} onChange={itemMmk => change({ itemMmk })} /></div>
+    <div className="fields item-charges">
+      <Field name={prefix + 'deliveryThb'} label="Delivery" numeric="thb" unit="THB" value={line.deliveryThb ?? ''}
+        tooltip="Total delivery for this item, across all units. Leave blank if pending, or enter 0 if free."
+        validationMessage={delivery.issue?.message} onChange={deliveryThb => change({ deliveryThb, chargeDelivery: true })} />
+      <Field name={prefix + 'roundUpMmk'} label="Round-up amount" numeric="mmk" unit="MMK" placeholder="Optional"
+        value={line.roundUpMmk ?? ''} onChange={roundUpMmk => change({ roundUpMmk })}
+        tooltip={totals?.totalMmk != null ? money(totals.totalMmk - Number(line.roundUpMmk || 0), 'MMK') + ' before round-up.' : 'Enter the amount to add to this item.'} />
+    </div>
     <div className="line-totals">
-      <QuoteSubtotal label="One unit" totals={preview({ ...line, quantity: '1' })} />
+      <QuoteSubtotal label="One unit" totals={preview({ ...line, quantity: '1', roundUpMmk: '' })} />
       <QuoteSubtotal label={quantity === null ? 'Total' : `Total · ${quantity} ${quantity === 1 ? 'unit' : 'units'}`} totals={totals} />
       <div className={'subtotal line-profit' + (profit.error || (profit.value ?? 0) < 0 ? ' line-profit-alert' : '')}>
         <span>Profit before delivery</span><strong>{profit.error ?? money(profit.value, 'THB')}</strong>
@@ -93,10 +106,11 @@ function LineEditor({ line, index, stock, available, quantity, totals, profit, c
     </div>
   </Section>
 }
-function OrderFields({ draft, book, original, update }: {
+function OrderFields({ draft: saved, book, original, update }: {
   draft: DraftOf<'order' | 'editOrder'>; book: Ledger; original?: Order; update: (draft: Draft) => void
 }) {
   const listId = useId()
+  const draft = withItemCharges(saved, original)
   const units = onHand(book)
   const rate = draftOrderRate(draft)
   const lines = pricedDraftLines(draft)
@@ -107,44 +121,37 @@ function OrderFields({ draft, book, original, update }: {
     return draft.lines.reduce((remaining, line, i) => i !== index && line.stockId === stockId
       ? Math.max(0, remaining - (quantities[i] ?? 0)) : remaining, units.get(stockId) ?? 0)
   }
-  const totals = lines.map(preview)
+  const deliveries = lines.map(draftDeliveryPricing)
+  const totals = lines.map((line, index) => {
+    const items = preview(line)
+    return items && !deliveries[index].issue ? itemTotalWithDelivery(items, deliveries[index]) : null
+  })
   const mmk = totals.flatMap(total => total?.totalMmk == null ? [] : [total.totalMmk])
   const thb = totals.flatMap(total => total?.totalThb == null || total.thbPartial ? [] : [total.totalThb])
   const stockById = new Map(book.stock.map(item => [item.id, item]))
   const profits = lines.map(line => draftLineProfit(line, stockById.get(line.stockId)))
-  const deliveryInput = draft.deliveryThb ?? ''
-  const delivery = draftDeliveryPricing(draft, original)
-  const grossMmk = mmk.length === totals.length && delivery.chargedMmk !== null ? sum([...mmk, delivery.chargedMmk ?? 0]) : null
-  const grossThb = thb.length === totals.length && delivery.chargedThb !== null ? sum([...thb, delivery.chargedThb]) : null
-  const discount = draftDiscountPricing(draft, grossMmk, grossThb)
-  const totalMmk = grossMmk === null || discount.mmk === null ? null : sum([grossMmk, -discount.mmk])
-  const totalThb = grossThb === null || discount.thb === null ? null : sum([grossThb, -discount.thb])
-  const orderProfit = orderProfitAfterDelivery(profits.map(profit => profit.value), delivery.actualThb, delivery.chargedThb ?? 0, discount.thb)
-  const hasEarlierCargo = lines.some(line => line.cargoThb.trim() || line.cargoMmk.trim())
-  const deliveryHint = delivery.issue?.message || (delivery.chargedMmk === undefined && delivery.actualThb
-    ? 'This delivery was recorded as an expense. Edit the amount to include it in the order total.'
-    : delivery.actualThb === null ? 'Leave blank if pending, or enter 0 if free.' : `Final delivery cost · ${money(delivery.chargedMmk ?? 0, 'MMK')}`)
+  const delivery = summarizeDelivery(deliveries)
+  const grossMmk = mmk.length === totals.length ? sum(mmk) : null
+  const grossThb = thb.length === totals.length ? sum(thb) : null
+  const pricing = draftOrderPricing(draft, grossMmk, grossThb)
+  const orderProfit = orderProfitAfterDelivery(profits.map(profit => profit.value), delivery.pending ? null : delivery.costThb, delivery.chargedThb, pricing.changeThb)
   return <><Section title="Customer" icon={UserRound} matchesField={field => field === 'customer' || field === 'date' || field === 'quotedRate'}>
     <Field name="customer" label="Customer name" required value={draft.customer} list={listId} onChange={customer => update({ ...draft, customer })} />
     <datalist id={listId}>{book.customers.map(person => <option key={person.id} value={person.name} />)}</datalist>
     <Field name="date" type="date" label="Order date" required value={draft.date} onChange={date => update({ ...draft, date })} />
     <Field name="quotedRate" label="Quoted exchange rate" numeric="rate" unit="MMK/THB" value={rate ?? ''}
+      validationMessage={pricing.issue?.field === 'quotedRate' ? pricing.issue.message : undefined}
       onChange={quotedRate => update({ ...draft, quotedRate })} />
     </Section>
     {lines.map((line, index) => <LineEditor key={line.id} line={line} index={index} stock={book.stock}
-      available={stockId => availableForLine(stockId, index)} quantity={quantities[index]} totals={totals[index]} profit={profits[index]}
+      available={stockId => availableForLine(stockId, index)} quantity={quantities[index]} totals={totals[index]} profit={profits[index]} delivery={deliveries[index]}
       change={patch => update({ ...draft, lines: draft.lines.map(item => item.id === line.id ? { ...item, ...patch } : item) })}
       remove={draft.lines.length === 1 ? undefined : () => update({ ...draft, lines: draft.lines.filter(item => item.id !== line.id) })} />)}
     <button type="button" className="button add-line" onClick={() => update({ ...draft, lines: [...draft.lines, blankLine()] })}><Plus size={18} />Add another item</button>
-    <Section title="Delivery" icon={Truck} matchesField={field => field === 'deliveryThb'}>
-      <Field name="deliveryThb" label="Actual delivery cost" numeric="thb" unit="THB" value={deliveryInput}
-        hint={deliveryHint} onChange={deliveryThb => update({ ...draft, deliveryThb, chargeDelivery: true })} />
-      {hasEarlierCargo && <small className="hint">Earlier cargo charges are included in the item totals. Enter a delivery cost to replace them.</small>}
-    </Section>
     <Section title="Payment" icon={Wallet} matchesField={field => field === 'left' || field === 'discountMmk'}>
       <Field name="discountMmk" label="Discount" numeric="mmk" unit="MMK" placeholder="Optional" value={draft.discountMmk ?? ''}
-        validationMessage={discount.issue?.message} onChange={discountMmk => update({ ...draft, discountMmk })} />
-      <QuoteSubtotal label="Order total" totals={{ totalThb, totalMmk, thbPartial: false }} />
+        validationMessage={pricing.issue?.field === 'discountMmk' ? pricing.issue.message : undefined} onChange={discountMmk => update({ ...draft, discountMmk })} />
+      <QuoteSubtotal label="Order total" totals={{ totalThb: pricing.totalThb, totalMmk: pricing.totalMmk, thbPartial: false }} />
       <fieldset className="choice-group"><legend>Customer payment</legend><div className="choices">
         {([['unpaid', 'Unpaid'], ['partial', 'Partly paid'], ['paid', 'Fully paid']] as const).map(([value, label]) =>
           <label key={value}><input type="radio" name="payment" value={value} checked={draft.payment === value}
