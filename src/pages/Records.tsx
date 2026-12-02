@@ -2,8 +2,8 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeftRight, Box, Boxes, CircleDollarSign, ClipboardList, FileSearch, PackageOpen, Pencil, ReceiptText, ShoppingBag, Trash2 } from 'lucide-react'
 import { errorMessage, useTracker } from '../session'
-import { deleteStock } from '../storage'
-import type { Stock } from '../model'
+import { deleteExpense, deleteStock } from '../storage'
+import type { Expense, Stock } from '../model'
 import { dashboard, itemDelivery, itemTotalWithDelivery, onHand, orderMmk, orderProfitThb, orderRate, orderThb, stockValue } from '../ledger'
 import { amount, formatUnitQuote, money } from '../money'
 import { BackPageTitle, Create, customerName, DraftList, Empty, Field, orderNumber, PageTitle, Payment, shortDate } from '../components'
@@ -96,6 +96,33 @@ export function StockPage() {
       </Link>)}
       {!items.length && <Empty icon={PackageOpen} title={search ? 'No matching items' : 'No stock here yet'} />}</section></>
 }
+function DeleteRecordDialog({ open, title, description, label, busy, error, cancel, confirm }: {
+  open: boolean; title: string; description: string; label: string; busy: boolean; error: string
+  cancel: () => void; confirm: () => void
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
+  const descriptionId = useId()
+  useLayoutEffect(() => {
+    const dialog = ref.current
+    if (open && dialog && !dialog.open) dialog.showModal()
+    if (!open && dialog?.open) dialog.close()
+  }, [open])
+
+  return <dialog ref={ref} className="confirm-dialog" aria-labelledby={titleId} aria-describedby={descriptionId}
+    onCancel={event => { event.preventDefault(); if (!busy) cancel() }}>
+    <div className="confirm-box">
+      <strong id={titleId}>{title}</strong>
+      <p id={descriptionId}>{description}</p>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <div className="button-row">
+        <button type="button" className="button secondary" autoFocus disabled={busy} onClick={cancel}>Cancel</button>
+        <button type="button" className="button danger" disabled={busy} onClick={confirm}>{busy ? 'Deleting…' : label}</button>
+      </div>
+    </div>
+  </dialog>
+}
+
 export function StockDetail() {
   const { id } = useParams()
   const { data: { ledger }, refresh } = useTracker()
@@ -104,16 +131,7 @@ export function StockDetail() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const deleting = useRef(false)
-  const deleteDialog = useRef<HTMLDialogElement>(null)
-  const deleteTitle = useId()
-  const deleteDescription = useId()
   const item = ledger.stock.find(item => item.id === id)
-  const confirmingDelete = !!item && deleteTarget?.id === item.id
-  useLayoutEffect(() => {
-    const dialog = deleteDialog.current
-    if (confirmingDelete && dialog && !dialog.open) dialog.showModal()
-    if (!confirmingDelete && dialog?.open) dialog.close()
-  }, [confirmingDelete])
 
   if (!item) return <Missing />
   const qty = onHand(ledger).get(item.id) ?? 0
@@ -150,41 +168,59 @@ export function StockDetail() {
       {qty > 0 && <Create kind="order" target={item.id} secondary>Sell from stock</Create>}
       {hasSoldUnits && <p className="section-help">Stock with sold units cannot be deleted.</p>}
     </section>
-    <dialog ref={deleteDialog} className="confirm-dialog" aria-labelledby={deleteTitle} aria-describedby={deleteDescription}
-      onCancel={event => {
-        event.preventDefault()
-        if (!deleting.current) setDeleteTarget(null)
-      }}>
-      <div className="confirm-box">
-        <strong id={deleteTitle}>Delete {deleteTarget?.product ?? item.product} from stock?</strong>
-        <p id={deleteDescription}>This permanently removes the purchase from this device.</p>
-        {error && <p className="form-error" role="alert">{error}</p>}
-        <div className="button-row">
-          <button type="button" className="button secondary" autoFocus disabled={busy} onClick={() => setDeleteTarget(null)}>Cancel</button>
-          <button type="button" className="button danger" disabled={busy} onClick={() => void confirmDelete()}>{busy ? 'Deleting…' : 'Delete stock'}</button>
-        </div>
-      </div>
-    </dialog></div>
+    <DeleteRecordDialog open={deleteTarget?.id === item.id} title={`Delete ${deleteTarget?.product ?? item.product} from stock?`}
+      description="This permanently removes the purchase from this device." label="Delete stock" busy={busy} error={error}
+      cancel={() => { if (!deleting.current) setDeleteTarget(null) }} confirm={() => void confirmDelete()} />
+  </div>
 }
 
 export function Transactions({ kind }: { kind: 'expense' | 'exchange' }) {
-  const { data: { ledger, drafts } } = useTracker()
+  const { data: { ledger, drafts }, refresh } = useTracker()
+  const [deleteTarget, setDeleteTarget] = useState<Expense | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const deleting = useRef(false)
   const totals = dashboard(ledger)
   const expense = kind === 'expense'
   const editKind = expense ? 'editExpense' : 'editExchange'
   const rows = expense ? ledger.expenses.map(row => ({ ...row, label: row.description, value: money(row.thb, 'THB') })) :
     ledger.exchanges.map(row => ({ ...row, label: money(row.mmk, 'MMK') + ' exchanged', value: money(row.thb, 'THB') + ' received' }))
   const Icon = expense ? ReceiptText : ArrowLeftRight
+
+  async function confirmDelete() {
+    if (!deleteTarget || deleting.current) return
+    deleting.current = true
+    setBusy(true)
+    setError('')
+    try {
+      await deleteExpense(deleteTarget)
+      setDeleteTarget(null)
+      await refresh()
+    } catch (issue) { setError(errorMessage(issue)) }
+    finally { deleting.current = false; setBusy(false) }
+  }
+
   return <div className="detail-page"><BackPageTitle to="/" title={expense ? 'General costs' : 'Exchanges'}
     detail={expense ? 'Lifetime expenses · ' + money(totals.generalThb, 'THB') : 'Available to exchange · ' + money(totals.finalMmk, 'MMK')}
     action={<Create kind={kind} />} />
     <DraftList drafts={drafts.filter(d => d.kind === kind || d.kind === editKind)} />
+    {expense && error && !deleteTarget && <p className="form-error" role="alert">{error}</p>}
     <section className="panel"><div className="section-head"><h2><Icon size={19} />{expense ? 'Expenses' : 'Exchange history'}</h2>
       {!expense && <span className="quantity">{amount(totals.receivedThb)} THB received</span>}</div>
       {rows.reverse().sort((a, b) => b.date.localeCompare(a.date)).map(row => <div key={row.id} className="list-row">
         <span className="row-title"><strong>{row.label}</strong><small>{shortDate(row.date)}</small></span><b>{row.value}</b>
-        <Create kind={editKind} target={row.id} icon={Pencil} iconOnly /></div>)}
-      {!rows.length && <Empty icon={Icon} title={expense ? 'No expenses yet' : 'No exchanges yet'} />}</section></div>
+        <div className="button-row">
+          <Create kind={editKind} target={row.id} icon={Pencil} iconOnly />
+          {'description' in row && <button type="button" className="icon-button" aria-label={`Delete expense ${row.description}`}
+            aria-haspopup="dialog" onClick={() => { setError(''); setDeleteTarget(row) }}><Trash2 size={18} aria-hidden="true" /></button>}
+        </div>
+      </div>)}
+      {!rows.length && <Empty icon={Icon} title={expense ? 'No expenses yet' : 'No exchanges yet'} />}</section>
+    {expense && <DeleteRecordDialog open={!!deleteTarget} title="Delete expense?"
+      description={deleteTarget ? `${deleteTarget.description} · ${money(deleteTarget.thb, 'THB')} · ${shortDate(deleteTarget.date)}` : ''}
+      label="Delete expense" busy={busy} error={error} cancel={() => { if (!deleting.current) setDeleteTarget(null) }}
+      confirm={() => void confirmDelete()} />}
+  </div>
 }
 export function Missing() {
   return <section className="panel"><Empty icon={FileSearch} title="Record unavailable"><Link className="button secondary" to="/">Go to overview</Link></Empty></section>

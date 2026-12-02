@@ -64,11 +64,10 @@ function ReceiptPrompt({ ledger }: { ledger: Ledger }) {
 
   if (!order) return null
   return <dialog ref={dialog} className="panel receipt-dialog" aria-labelledby={titleId} aria-describedby={descriptionId}
-    onClose={() => navigate('/', { replace: true })}>
+    onClose={event => { if (event.target === event.currentTarget) navigate('/', { replace: true }) }}>
     <h2 id={titleId}>Order confirmed</h2>
     <p id={descriptionId}>Would you like to download a receipt?</p>
-    <form method="dialog" className="button-row receipt-actions">
-      <button className="button secondary" type="submit">No</button>
+    <form method="dialog" className="receipt-actions">
       <ReceiptDownload key={order.id} order={order} customer={customerName(ledger, order)} prompt />
     </form>
   </dialog>

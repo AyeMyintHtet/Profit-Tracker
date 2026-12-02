@@ -64,6 +64,7 @@ export const draftSchema = z.discriminatedUnion('kind', [
 
 export type Ledger = z.infer<typeof ledgerSchema>
 export type Stock = z.infer<typeof stockSchema>
+export type Expense = z.infer<typeof expenseSchema>
 export type Order = z.infer<typeof orderSchema>
 export type SaleLine = z.infer<typeof saleLineSchema>
 export type Draft = z.infer<typeof draftSchema>

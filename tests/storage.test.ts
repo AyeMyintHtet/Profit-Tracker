@@ -4,7 +4,7 @@ import { beforeEach, test } from 'node:test'
 import { encodeBackup, readBackup } from '../src/backup.ts'
 import { blankLine, emptyLedger } from '../src/model.ts'
 import { dashboard, makeDraft, onHand, postDraft } from '../src/ledger.ts'
-import { autosaveDraft, confirmDraft, deleteStock, discardDraft, importBackup, readRecords, saveDraft, startDraft, waitForDraftSaves } from '../src/storage.ts'
+import { autosaveDraft, confirmDraft, deleteExpense, deleteStock, discardDraft, importBackup, readRecords, saveDraft, startDraft, waitForDraftSaves } from '../src/storage.ts'
 
 beforeEach(async () => {
   await importBackup(readBackup(encodeBackup({ ledger: emptyLedger(), drafts: [] })))
@@ -267,6 +267,27 @@ test('an expense edit survives a backup and updates the same entry and lifetime 
   assert.equal(dashboard(saved.ledger).generalThb, 23.25)
   assert.equal(dashboard(saved.ledger).profitThb, -23.25)
   assert.throws(() => postDraft(saved.ledger, draft), /expense changed/)
+})
+
+test('deleting an expense protects pending edits and recalculates lifetime costs', async () => {
+  const empty = emptyLedger()
+  let ledger = postDraft(empty, { ...makeDraft('expense', empty), description: 'Packaging', amount: '12.50' })
+  ledger = postDraft(ledger, { ...makeDraft('expense', ledger), description: 'Transport', amount: '5' })
+  const [packaging, transport] = ledger.expenses
+  await importBackup(readBackup(encodeBackup({ ledger, drafts: [] })))
+
+  const draft = await startDraft('editExpense', packaging.id)
+  await assert.rejects(deleteExpense(packaging), /A saved draft edits this expense/)
+  await discardDraft(draft.id, draft.revision)
+  await assert.rejects(deleteExpense({ ...packaging, thb: 8 }), /expense changed/)
+  assert.deepEqual((await readRecords()).ledger.expenses, [packaging, transport])
+
+  await deleteExpense(packaging)
+  await assert.rejects(deleteExpense(packaging), /expense is unavailable/)
+  const saved = readBackup(encodeBackup(await readRecords()))
+  assert.deepEqual(saved.ledger.expenses, [transport])
+  assert.equal(dashboard(saved.ledger).generalThb, 5)
+  assert.equal(dashboard(saved.ledger).profitThb, -5)
 })
 
 test('invalid and interrupted imports preserve the complete previous ledger and drafts', async () => {

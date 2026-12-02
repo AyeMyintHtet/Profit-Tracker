@@ -2,6 +2,12 @@ import { isShortOrderId } from './model.ts'
 import type { Order } from './model.ts'
 import { itemDelivery, itemTotalWithDelivery, orderDelivery, orderMmk, orderSubtotalMmk } from './ledger.ts'
 
+export const receiptDesigns = [
+  { value: 'default', label: 'Default' },
+  { value: 'bts', label: 'BTS design' },
+] as const
+export type ReceiptDesign = (typeof receiptDesigns)[number]['value']
+
 export function receiptData(order: Order, customer: string) {
   const number = `HC-${isShortOrderId(order.id) ? order.id : String(order.number).padStart(4, '0')}`
   const suffix = ` - ${number}.jpg`

@@ -174,7 +174,7 @@ a.list-row:hover, .order-row:hover { box-shadow: inset 3px 0 var(--accent); }
   top: var(--topbar-height);
   z-index: 4;
   display: grid;
-  grid-template-columns: minmax(max(56px, 4.25rem), 1fr) minmax(0, auto) minmax(max(56px, 4.25rem), 1fr);
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) minmax(0, 1fr);
   align-items: center;
   gap: 6px;
   margin: -9px 0 8px;
@@ -287,8 +287,12 @@ input::placeholder { color: var(--muted); opacity: 1; }
 .receipt-dialog { width: min(410px, calc(100% - 32px)); margin: auto; padding: 22px; color: var(--text); }
 .receipt-dialog::backdrop, .confirm-dialog::backdrop { background: #211e1973; }
 .receipt-dialog p { margin-top: 8px; color: var(--muted); }
-.receipt-actions { justify-content: flex-end; margin-top: 18px; }
-.receipt-download { display: grid; justify-items: start; gap: 5px; }
+.receipt-actions { margin-top: 18px; }
+.receipt-actions > .button-row { justify-content: flex-end; }
+.confirm-box legend { font-weight: 650; }
+.receipt-design-options { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.receipt-design-options label { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-size: .88rem; cursor: pointer; }
+.receipt-design-options input { min-height: 0; margin: 0; accent-color: var(--accent); }
 .receipt-loading[open], .update-loading[open] {
   position: fixed;
   inset: 0;
@@ -313,7 +317,6 @@ input::placeholder { color: var(--muted); opacity: 1; }
   .receipt-spinner, .update-spinner { animation: receipt-spin .9s linear infinite; }
 }
 @keyframes receipt-spin { to { transform: rotate(360deg); } }
-.receipt-actions { align-items: start; }
 .form-error, .confirm-box, .notice { border-radius: 10px; padding: 14px; }
 .form-error { background: var(--red-bg); color: var(--red); border: 1px solid var(--red-line); }
 .confirm-box { display: grid; gap: 12px; border: 1px solid var(--line); background: var(--soft); }

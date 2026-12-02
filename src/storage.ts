@@ -1,7 +1,7 @@
 import { openDB } from 'idb'
 import type { DBSchema, IDBPDatabase } from 'idb'
-import { emptyLedger, stockSchema } from './model.ts'
-import type { Draft, DraftKind, Ledger, Records, Stock } from './model.ts'
+import { emptyLedger, expenseSchema, stockSchema } from './model.ts'
+import type { Draft, DraftKind, Expense, Ledger, Records, Stock } from './model.ts'
 import { makeDraft, postDraft } from './ledger.ts'
 import { validateBackup } from './backup.ts'
 import type { Backup } from './backup.ts'
@@ -136,6 +136,24 @@ export function deleteStock(expected: Stock) {
       throw new Error('A saved draft uses this stock. Finish or discard the draft before deleting it.')
     }
     await Promise.all([ledgerStore.put({ ...ledger, stock: ledger.stock.filter(stock => stock.id !== item.id) }, 'current'), tx.done])
+  })
+}
+export function deleteExpense(expected: Expense) {
+  return write(async () => {
+    const db = await database()
+    const tx = db.transaction(['ledger', 'drafts'], 'readwrite')
+    const ledgerStore = tx.objectStore('ledger')
+    const [ledger, drafts] = await Promise.all([ledgerStore.get('current'), tx.objectStore('drafts').getAll()])
+    const expense = ledger?.expenses.find(item => item.id === expected.id)
+    if (!ledger || !expense) throw new Error('This expense is unavailable.')
+    if (JSON.stringify(expenseSchema.parse(expense)) !== JSON.stringify(expenseSchema.parse(expected))) {
+      throw new Error('This expense changed. Review the current details before deleting it.')
+    }
+    if (drafts.some(draft => draft.kind === 'editExpense' && draft.expenseId === expense.id)) {
+      throw new Error('A saved draft edits this expense. Finish or discard the draft before deleting it.')
+    }
+    const updated = { ...ledger, expenses: ledger.expenses.filter(item => item.id !== expense.id) }
+    await Promise.all([ledgerStore.put(updated, 'current'), tx.done])
   })
 }
 export function confirmDraft(id: string, revision: number, online = () => navigator.onLine) {

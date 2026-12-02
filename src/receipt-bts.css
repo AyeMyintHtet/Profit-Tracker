@@ -1,0 +1,49 @@
+.receipt-sheet[data-design="bts"] { background: #f2ebf7; color: #2e1239; }
+
+/* These offsets crop the 896 × 1200 artwork to the receipt's 482px width. */
+.receipt-sheet[data-design="bts"] .receipt-artwork img { height: 645.54px; }
+.receipt-sheet[data-design="bts"] .receipt-header { min-height: 0; padding: 263px 25px 6px 40px; }
+.receipt-sheet[data-design="bts"] .receipt-header-art { height: 263px; }
+.receipt-sheet[data-design="bts"] .receipt-invoice {
+  top: 69px;
+  left: 396px;
+  width: 64px;
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 9px;
+  line-height: 12px;
+}
+.receipt-sheet[data-design="bts"] .receipt-date {
+  top: 94px;
+  left: 424px;
+  width: 36px;
+  background: transparent;
+  font-size: 7.5px;
+  line-height: 13px;
+}
+.receipt-sheet[data-design="bts"] .receipt-date-label,
+.receipt-sheet[data-design="bts"] .receipt-contact { display: none; }
+.receipt-sheet[data-design="bts"] .receipt-customer { min-height: 0; padding: 0; background: transparent; font-size: 14px; text-align: center; }
+
+.receipt-sheet[data-design="bts"] .receipt-items { padding-inline: 40px 25px; }
+.receipt-sheet[data-design="bts"] .receipt-items-art { max-height: 203px; --art-y: -268px; }
+.receipt-sheet[data-design="bts"] .receipt-items-art.left { width: 40px; }
+.receipt-sheet[data-design="bts"] .receipt-items-art.right { width: 25px; --art-x: -457px; }
+.receipt-sheet[data-design="bts"] .receipt-items table { background: #f4efdb; }
+.receipt-sheet[data-design="bts"] :is(.receipt-items th, .receipt-items td) { border-color: #96779f; }
+.receipt-sheet[data-design="bts"] .receipt-items th { background: #d8c5e4; }
+.receipt-sheet[data-design="bts"] .receipt-items th:nth-child(2) { text-transform: uppercase; }
+.receipt-sheet[data-design="bts"] .receipt-items td { height: 44px; }
+.receipt-sheet[data-design="bts"] .receipt-quantity { width: 40px; }
+.receipt-sheet[data-design="bts"] .receipt-price { width: 78px; }
+
+.receipt-sheet[data-design="bts"] .receipt-summary { min-height: 92px; padding: 10px 57px 10px 102px; }
+.receipt-sheet[data-design="bts"] .receipt-summary-art { height: 92px; --art-y: -471px; }
+.receipt-sheet[data-design="bts"] .receipt-summary-art.left { width: 100px; }
+.receipt-sheet[data-design="bts"] .receipt-summary-art.right { width: 56px; --art-x: -426px; }
+.receipt-sheet[data-design="bts"] .receipt-summary dt { text-transform: uppercase; }
+.receipt-sheet[data-design="bts"] .receipt-total dd { border-color: #96779f; }
+.receipt-sheet[data-design="bts"] .receipt-footer { height: 82.54px; }
+.receipt-sheet[data-design="bts"] .receipt-footer-art { --art-y: -563px; }
