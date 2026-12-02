@@ -134,7 +134,7 @@ export function AppUpdate({ online }: { online: boolean }) {
         <form method="dialog"><button className="button secondary" autoFocus>Close</button></form>
       </div> : <>
         <LoaderCircle className="update-spinner" size={36} aria-hidden="true" />
-        <p id={title} role="status">Updating Versio</p>
+        <p id={title} role="status">Version Updating</p>
       </>}
     </dialog>, document.body)}
   </>
