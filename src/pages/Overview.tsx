@@ -100,6 +100,13 @@ export function Overview() {
         </div>
       </Link>
     </section>
+    <footer>
+      <p className="section-help">Track orders, stock, expenses, and exchanges on this device. Google Drive backup is optional.</p>
+      <nav className="button-row" aria-label="App information">
+        <a className="text-action" href={import.meta.env.BASE_URL + 'privacy.html'}>Privacy Policy</a>
+        <a className="text-action" href={import.meta.env.BASE_URL + 'terms.html'}>Terms of Service</a>
+      </nav>
+    </footer>
     <ReceiptPrompt ledger={ledger} />
   </>
 }

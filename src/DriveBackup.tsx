@@ -226,7 +226,8 @@ export function DriveBackupSettings() {
   return <section ref={section} className="panel form-section drive-settings">
     <h2><Cloud size={20} />Google Drive backup</h2>
     {!drive.state.enabled ? <>
-      <p className="section-help">Connect Google Drive to back up your records and restore them on another device.</p>
+      <p className="section-help">Connect Google Drive to back up your records and restore them on another device. <a
+        href={import.meta.env.BASE_URL + 'privacy.html'}>Privacy Policy</a></p>
       {hosted ? <div className="button-row"><button className="button primary" disabled={!drive.online || drive.busy}
         onClick={() => void action(drive.connect)}>Connect Google Drive</button></div> :
         <p className="section-help">Open <a href={driveOrigin}>Profit Tracker on its production address</a> to connect Drive.</p>}

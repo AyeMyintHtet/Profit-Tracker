@@ -71,7 +71,7 @@ strong, b { font-weight: 650; }
 .update-badge { display: grid; place-items: center; min-height: 44px; min-width: 0; padding: 0; }
 .update-badge span { padding: 4px 8px; border-radius: 999px; background: var(--green-bg); color: var(--green); font-size: .69rem; font-weight: 700; line-height: 1.15; text-align: center; }
 .drive-badge { display: grid; place-items: center; min-height: 44px; flex: 0 0 auto; }
-.drive-badge span { padding: 4px 7px; border-radius: 999px; background: var(--gold-bg); color: var(--gold); font-size: .66rem; font-weight: 700; line-height: 1.15; text-align: center; }
+.drive-badge span { padding: 4px 7px; border-radius: 999px; background: var(--gold-bg); color: var(--gold); font-size: .66rem; font-weight: 700; line-height: 1.15; text-align: center; white-space: nowrap; }
 .drive-badge[data-status="saved"] span { background: var(--green-bg); color: var(--green); }
 .drive-badge[data-status="action"] span { background: var(--red-bg); color: var(--red); }
 .drive-settings { scroll-margin-top: 6px; }
@@ -408,7 +408,6 @@ input::placeholder { color: var(--muted); opacity: 1; }
   .brand { min-width: 0; }
   .bar-inner:has(.drive-badge) .brand { font-size: clamp(.98rem, 4vw, 1.24rem); }
   .bar-inner:has(.drive-badge) .offline span { display: none; }
-  .drive-badge span { max-width: 77px; }
   .brand { min-height: 40px; }
   .brand img { width: 29px; height: 29px; }
   .workspace { padding-block: 16px calc(72px + env(safe-area-inset-bottom)); }
