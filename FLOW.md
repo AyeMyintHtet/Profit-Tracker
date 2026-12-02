@@ -1,6 +1,6 @@
 # Profit Tracker flow and handoff
 
-Read this file with [README.md](README.md) before changing the app. This handoff describes the working tree on December 2, 2026, including features that were still local to the Mac checkout. Use the current code and tests to resolve any differences after later changes.
+Read this file with [README.md](README.md) before changing the app. Use the current code and tests to resolve any differences after later changes.
 
 ## Working with the owner
 
@@ -54,11 +54,42 @@ The stock list and stock detail **Unsold value** use remaining quantity and unit
 - **Settings → Transfer records → Download .txt** exports confirmed records and saved drafts as UTF-8 JSON in the version 1 backup format. Import previews the record counts and asks the user to replace the destination ledger and drafts. `backup.ts` validates versions, totals, stock and order references, and available balances before import. Storage applies the replacement as a single transaction. Back up the destination first if it already contains records you need.
 - Each browser profile, device, and app origin has its own storage. Keep using the same production URL for normal Vercel updates. Changing the domain or localhost port can open a different database. A Git checkout carries project files. Move business records using the app backup. Font size is a separate local preference in Settings.
 
-### Google Drive backup
+### Google Drive backup and restore
 
-- In **Settings → Google Drive backup**, connect a Google account and allow access to the backup files. The first backup includes existing records if Drive has no earlier copy. New orders, stock purchases, general costs, and exchanges queue backups in the same IndexedDB transaction that saves the record. The app retries on reconnect or when reopened online. An upload includes the full ledger and saved drafts. Use **Back  up now** to immediately include later edits, deletions, or payment updates.
-- A tappable badge beside **Profit Tracker** opens backup settings. Review its last successful backup, reconnect if necessary, or choose a dated copy to preview. When Drive has changed since the last agreed copy, automatic uploads wait for the user to choose what to do. Drive backups are separate files. Restore reviews the selected data, checks for changes since preview, and retains a copy of the current device data under **Previous device copies** before replacing it.
-- The production Vercel functions use `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` and the OAuth redirect URI `https://hsuconnection.ayecalc.com/api/google-drive/callback`. The refresh token stays in an encrypted HttpOnly cookie. The browser uses temporary access tokens to save and read backup files directly in Drive. Google OAuth Testing limits consent to test users and refresh tokens expire after seven days.
+1. Open **Settings → Google Drive backup → Connect Google Drive** on [the production site](https://hsuconnection.ayecalc.com/). Choose your Google account and allow access to the app’s backup files. If Drive has no earlier copy, the first backup includes the existing ledger and saved drafts. A new device with earlier Drive backups can preview one before restoring.
+2. Confirming a new order, stock purchase, general cost, or exchange saves the ledger change and queues a backup in the same IndexedDB transaction. An unfinished draft can still be saved separately. The app works offline after it has cached its files. It retries when an open app reconnects or when the app is next opened online. The queue survives closing the app. Each successful upload creates a separate, dated `.txt` file containing the full ledger and saved drafts.
+3. Tap the badge beside **Profit Tracker** to open backup settings and see the last successful backup time. Edits, deletions, and payment updates are included in the next backup. Use **Back up now** to include them immediately.
+4. To restore, connect the same Google account, choose a dated file, and tap **Preview restore**. Review its record and draft counts, then tap **Restore backup**. The app validates the file and rechecks the device records and Drive backup history before replacing the ledger. Replacing the active ledger and saving any previous device data happen in one transaction. Use **Previous device copies** to recover the replaced local records.
+5. If Drive changed since the last agreed copy, automatic uploading pauses. Review a Drive backup or choose **Use this device copy** and confirm **Save device copy** to upload a new dated file. Earlier Drive copies remain available. If Google authorization expires or is revoked, use **Reconnect Google Drive** with the same account.
+
+| Badge | Meaning |
+| --- | --- |
+| **Backup pending** | Changes are saved locally and queued for upload. |
+| **Backing up…** | An upload is in progress. |
+| **Backed up** | The last eligible changes have reached Drive. |
+| **Local changes** | The ledger changed since the last backup. Back up now or wait for the next eligible record. |
+| **Action needed** | Open backup settings to reconnect, retry an error, or resolve differing copies. |
+| **Drive connected** | An account is connected and the device has yet to upload or restore a backup. |
+
+### Google Cloud and Vercel
+
+#### Google Cloud
+
+1. Open the **Profit Tracker** project (`profit-tracker-516509`). Under **APIs & Services**, enable **Google Drive API** (`drive.googleapis.com`).
+2. In **Google Auth Platform → Branding**, use `ayecalc.com` as the authorized domain. Set the homepage to `https://hsuconnection.ayecalc.com/`, the Privacy Policy to `https://hsuconnection.ayecalc.com/privacy.html`, and the Terms of Service to `https://hsuconnection.ayecalc.com/terms.html`. The Overview links to both public pages. [Google branding requirements](https://support.google.com/cloud/answer/15549049)
+3. In **Data Access**, configure `https://www.googleapis.com/auth/drive.file` for the app’s backup files. The authorization request also uses `openid` and `email` to identify the connected account. [Google Drive permissions](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
+4. In **Clients**, use the **Profit Tracker Web** client of type **Web application**. Its authorized redirect URI is `https://hsuconnection.ayecalc.com/api/google-drive/callback`. Use this client’s ID and secret in Vercel.
+5. Under **Audience**, the app is **External** and **In production**. A Google account can connect without being added as a test user. The owner verified sign-in with a second account. Google’s sign-in screen currently shows `ayecalc.com` while app branding is unverified. [Google audience settings](https://support.google.com/cloud/answer/15549945)
+
+#### Vercel
+
+1. Open the **profit-tracker** project. The production domain is `hsuconnection.ayecalc.com`. In **Settings → Environment Variables**, keep `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` as server-side **Production** secrets. Keep the credential values and the downloaded OAuth JSON out of source control. Deploy after changing the variables. [Vercel secret configuration](https://vercel.com/docs/environment-variables/sensitive-environment-variables)
+2. The functions in `api/google-drive/` start authorization, receive the callback, and renew access. The Google refresh token is stored in an encrypted, HttpOnly cookie. The browser uses temporary access tokens to transfer backup files directly to and from Drive. OAuth runs on the registered production domain.
+3. Keep `rewriteRelativeImportExtensions` enabled in `tsconfig.json` so the deployed JavaScript OAuth routes load their dependencies. The service worker excludes `/api/` navigation from its offline fallback so OAuth requests reach Vercel.
+
+#### Production check
+
+Connect a Google account that was outside the test list. Confirm a test record with the device offline, then reconnect with the app open and check that **Backup pending** changes to **Backed up**. In a separate browser profile or on another device, connect the same account, preview that dated backup, and restore it. Verify the test record and totals.
 
 ## Orders on phones and app updates
 
@@ -78,6 +109,7 @@ The stock list and stock detail **Unsold value** use remaining quantity and unit
 5. Orders on phones gained height-based swipe pagination. The pager moved to the Search orders heading to free a row at the bottom, and the swipe gained a directional CSS animation.
 6. A temporary development control added 15 sample orders for swipe testing. The Settings section, seeding code, and fixture were then removed. Sample records already added to a browser may still be in that browser's ledger alongside any real orders. The generated customer names start with `Sample customer`.
 7. The final unused-file audit found no unreferenced project source files, public images, unused imports, or empty project folders.
+8. Google Drive backup added optional Google sign-in, durable offline upload, dated restore with a previous device copy, and a header status badge. The Google OAuth app moved from Testing to In production after the Privacy Policy and Terms of Service went live.
 
 ## Source map and verification
 
@@ -94,8 +126,8 @@ The automated suite uses Node's test runner and `fake-indexeddb`. Physical phone
 
 ## Move from Mac to Windows
 
-1. On the Mac, run `git status --short --branch` and confirm that the source you need is committed and available from the branch you will clone, or copy the complete working tree. When this handoff was written, local `main` was one commit ahead of `origin/main`, with additional modified files and untracked `src/AppUpdate.tsx` and `src/OrderPages.tsx`. Include this `FLOW.md` in the transfer. A fresh clone of the earlier remote commit would miss the local changes.
-2. If moving business records, export a `.txt` backup from the device and browser profile that actually holds those records. Transfer that file separately from the project. For records kept on a phone, export from the phone's installed app.
+1. On the Mac, run `git status --short --branch` and confirm that the source you need is committed and available from the branch you will clone, or copy the complete working tree including this `FLOW.md`.
+2. To move business records using Drive, check that the device holding them shows **Backed up**. Use **Back up now** if it shows **Local changes**. For a manual transfer, export a `.txt` backup from the browser profile or installed app holding the records and transfer the file separately from the project.
 3. On Windows, install Git and Node.js 22.18 or newer. From the project folder in PowerShell, install from the committed lockfile and run the checks below. Install fresh dependencies on Windows instead of copying the Mac's `node_modules` or generated output.
 
    ```powershell
@@ -106,5 +138,5 @@ The automated suite uses Node's test runner and `fake-indexeddb`. Physical phone
    npm.cmd test
    ```
 
-4. The owner can run `npm.cmd run dev` and open the URL printed by Vite. For a clean test ledger, use a separate browser profile. To restore real records on Windows, open the intended app in the intended browser profile and use **Settings → Transfer records → Import .txt**. Verify the record counts, a known order and its balance, on-hand stock, and saved drafts.
+4. To restore from Drive on Windows, open the production site in the intended browser profile and connect the same Google account. For a manual backup, use **Settings → Transfer records → Import .txt** in the browser profile that should hold the data. Verify the record counts, a known order and its balance, on-hand stock, and saved drafts. The owner can use `npm.cmd run dev` with a separate profile for development.
 5. Before asking a new agent to edit, open the transferred `Profit Tracker` folder and point it to `FLOW.md` and `README.md`. Have it check the current Git branch and status first. The configured Git remote is [AyeMyintHtet/Profit-Tracker](https://github.com/AyeMyintHtet/Profit-Tracker).
