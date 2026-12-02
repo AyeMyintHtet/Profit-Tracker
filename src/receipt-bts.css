@@ -34,7 +34,6 @@
 .receipt-sheet[data-design="bts"] .receipt-items table { background: #f4efdb; }
 .receipt-sheet[data-design="bts"] :is(.receipt-items th, .receipt-items td) { border-color: #96779f; }
 .receipt-sheet[data-design="bts"] .receipt-items th { background: #d8c5e4; }
-.receipt-sheet[data-design="bts"] .receipt-items th:nth-child(2) { text-transform: uppercase; }
 .receipt-sheet[data-design="bts"] .receipt-items td { height: 44px; }
 .receipt-sheet[data-design="bts"] .receipt-quantity { width: 40px; }
 .receipt-sheet[data-design="bts"] .receipt-price { width: 78px; }
