@@ -8,6 +8,7 @@ import { OrderDetail, Orders, StockDetail, StockPage, Transactions, Missing } fr
 import { Entry } from './pages/Entry'
 import { Settings } from './pages/Settings'
 import { AppUpdate } from './AppUpdate'
+import { DriveBackupBadge, DriveBackupProvider } from './DriveBackup'
 
 function Navigation({ mobile = false }: { mobile?: boolean }) {
   return <nav className={mobile ? 'bottom-nav' : 'top-nav'} aria-label={mobile ? 'Main navigation' : 'Workspace navigation'}>
@@ -29,9 +30,10 @@ function Workspace(fontPreference: ReturnType<typeof useFontSize>) {
   }, [location.pathname])
   return <div className={'app-shell' + (editing ? ' editing' : '')}>
     <a className="skip-link" href="#main" onClick={e => { e.preventDefault(); document.getElementById('main')?.focus() }}>Skip to content</a>
-    <header className="topbar"><div className="bar-inner"><Link to="/" className="brand">
-      <img src={import.meta.env.BASE_URL + 'mark.svg'} alt="" width="37" height="37" />Profit Tracker</Link>
-      <Navigation /><div className="header-tools">{!online && <span className="offline"><CloudOff size={16} />Offline</span>}
+    <header className="topbar"><div className="bar-inner"><div className="brand-group"><Link to="/" className="brand">
+      <img src={import.meta.env.BASE_URL + 'mark.svg'} alt="" width="37" height="37" /><span>Profit Tracker</span></Link>
+      <DriveBackupBadge /></div>
+      <Navigation /><div className="header-tools">{!online && <span className="offline"><CloudOff size={16} /><span>Offline</span></span>}
         <AppUpdate online={online} />
         <NavLink to="/settings" className="settings-link" aria-label="Settings"><Settings2 size={20} /></NavLink></div></div></header>
     <main id="main" tabIndex={-1} className="workspace">
@@ -44,5 +46,5 @@ function Workspace(fontPreference: ReturnType<typeof useFontSize>) {
 }
 export default function App() {
   const fontPreference = useFontSize()
-  return <TrackerProvider><Workspace {...fontPreference} /></TrackerProvider>
+  return <TrackerProvider><DriveBackupProvider><Workspace {...fontPreference} /></DriveBackupProvider></TrackerProvider>
 }

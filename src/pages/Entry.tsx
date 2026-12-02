@@ -7,7 +7,7 @@ import { blankLine } from '../model'
 import type { Draft, DraftLine, DraftOf, Ledger, Order, Stock } from '../model'
 import { dashboard, draftDeliveryPricing, draftOrderPricing, draftOrderRate, draftPaymentCurrency, itemTotalWithDelivery, onHand, orderEditContext, orderPayment, pricedDraftLines, summarizeDelivery, withItemCharges } from '../ledger'
 import { draftLineProfit, draftLineTotals, InputIssue, money, orderProfitAfterDelivery, readNumber, sum } from '../money'
-import { autosaveDraft, confirmDraft, discardDraft, saveDraft } from '../storage'
+import { allowsOfflineConfirmation, autosaveDraft, confirmDraft, discardDraft, saveDraft } from '../storage'
 import { errorMessage, useOnline, useTracker } from '../session'
 import { BackPageTitle, customerName, Field, IssueContext, kindLabels, orderNumber, QuantityField, shortDate } from '../components'
 import { Missing } from './Records'
@@ -388,6 +388,7 @@ function Editor({ seed, book }: { seed: Draft; book: Ledger }) {
   const saved = useRef(seed.revision)
   const latestWrite = useRef(Promise.resolve())
   const lock = useRef(false)
+  const canConfirm = online || allowsOfflineConfirmation(draft.kind)
   const returnTo = draft.kind === 'editStock' ? '/stock/' + draft.stockId :
     draft.kind === 'editExchange' ? '/exchanges' : draft.kind === 'editExpense' ? '/expenses' : undefined
 
@@ -434,7 +435,7 @@ function Editor({ seed, book }: { seed: Draft; book: Ledger }) {
   }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!event.currentTarget.querySelector('dialog[open]')) void finish(online ? 'confirm' : 'keep')
+    if (!event.currentTarget.querySelector('dialog[open]')) void finish(canConfirm ? 'confirm' : 'keep')
   }
   function nextField(event: KeyboardEvent<HTMLFormElement>) {
     const input = event.target
@@ -450,7 +451,7 @@ function Editor({ seed, book }: { seed: Draft; book: Ledger }) {
   const back = draft.kind === 'editOrder' ? '/orders/' + draft.orderId : returnTo ?? '/'
   return <div className="entry-page">
     <BackPageTitle to={back} title={draft.kind === 'order' ? 'New Order' : kindLabels[draft.kind]} detail={saveStatus} />
-    {!online && <div className="notice"><CloudOff size={18} />Offline. You can finish this draft and confirm after reconnecting.</div>}
+    {!online && <div className="notice"><CloudOff size={18} />{canConfirm ? 'Offline. New records are saved on this device.' : 'Offline. You can finish this draft and confirm after reconnecting.'}</div>}
     <IssueContext.Provider value={issue}><form ref={form} onSubmit={submit} onKeyDown={nextField} noValidate><fieldset className="form-body" disabled={busy}>
       <Fields draft={draft} book={book} update={update} error={error} />
       {error && <div className="form-error" role="alert">{error}</div>}
@@ -458,8 +459,11 @@ function Editor({ seed, book }: { seed: Draft; book: Ledger }) {
         <button type="button" className="button secondary" onClick={() => setDiscarding(false)}>Keep draft</button>
         <button type="button" className="button danger" onClick={() => void finish('discard')}>Discard draft</button></div></div> :
         <div className="form-footer"><button type="button" className="quiet-button" onClick={() => setDiscarding(true)}>Discard draft</button>
-          <button className="button primary" type="submit">{online ? <Check size={18} /> : <ClipboardList size={18} />}
-            {busy ? 'Saving…' : online ? draft.kind === 'order' ? 'Confirm order' : 'Save changes' : 'Save draft'}</button></div>}
+          <div className="button-row">
+            {!online && canConfirm && <button type="button" className="button secondary" onClick={() => void finish('keep')}>Save draft</button>}
+            <button className="button primary" type="submit">{canConfirm ? <Check size={18} /> : <ClipboardList size={18} />}
+              {busy ? 'Saving…' : canConfirm ? draft.kind === 'order' ? 'Confirm order' : 'Save changes' : 'Save draft'}</button>
+          </div></div>}
     </fieldset></form></IssueContext.Provider></div>
 }
 export function Entry() {

@@ -50,9 +50,15 @@ The stock list and stock detail **Unsold value** use remaining quantity and unit
 
 - The app uses a per-browser IndexedDB database named `profit-tracker`. It stores the confirmed ledger and drafts in separate object stores. The ledger contains customers, purchases, orders, expenses, and exchanges. Stock quantities and dashboard balances are derived from those records.
 - The editor stores draft input as strings so incomplete values and formatting can survive autosave. Writes are queued. Draft revisions, starting snapshots, and IndexedDB transactions guard against stale edits and duplicate confirmation. A successful confirmation posts the ledger and removes the draft together.
-- After the installed app has cached its files, users can create and edit local drafts offline. The editor offers **Save draft** while offline. Confirm the saved draft once connected. Resume order creation and edit drafts from **Orders**, and balance drafts from the matching order details. Stock, General Costs, and Exchanges each show drafts for their own records.
+- After the installed app has cached its files, users can confirm new orders, stock purchases, general costs, and exchanges offline. **Save draft** remains available for unfinished records. Edits and payment updates can be worked on offline as drafts and confirmed when online. Resume order creation and edit drafts from **Orders**, and balance drafts from the matching order details. Stock, General Costs, and Exchanges each show drafts for their own records.
 - **Settings → Transfer records → Download .txt** exports confirmed records and saved drafts as UTF-8 JSON in the version 1 backup format. Import previews the record counts and asks the user to replace the destination ledger and drafts. `backup.ts` validates versions, totals, stock and order references, and available balances before import. Storage applies the replacement as a single transaction. Back up the destination first if it already contains records you need.
 - Each browser profile, device, and app origin has its own storage. Keep using the same production URL for normal Vercel updates. Changing the domain or localhost port can open a different database. A Git checkout carries project files. Move business records using the app backup. Font size is a separate local preference in Settings.
+
+### Google Drive backup
+
+- In **Settings → Google Drive backup**, connect a Google account and allow access to the backup files. The first backup includes existing records if Drive has no earlier copy. New orders, stock purchases, general costs, and exchanges queue backups in the same IndexedDB transaction that saves the record. The app retries on reconnect or when reopened online. An upload includes the full ledger and saved drafts. Use **Back  up now** to immediately include later edits, deletions, or payment updates.
+- A tappable badge beside **Profit Tracker** opens backup settings. Review its last successful backup, reconnect if necessary, or choose a dated copy to preview. When Drive has changed since the last agreed copy, automatic uploads wait for the user to choose what to do. Drive backups are separate files. Restore reviews the selected data, checks for changes since preview, and retains a copy of the current device data under **Previous device copies** before replacing it.
+- The production Vercel functions use `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` and the OAuth redirect URI `https://hsuconnection.ayecalc.com/api/google-drive/callback`. The refresh token stays in an encrypted HttpOnly cookie. The browser uses temporary access tokens to save and read backup files directly in Drive. Google OAuth Testing limits consent to test users and refresh tokens expire after seven days.
 
 ## Orders on phones and app updates
 
@@ -80,8 +86,9 @@ The stock list and stock detail **Unsold value** use remaining quantity and unit
 | Boot, routes, install, and update | `src/main.tsx`, `src/App.tsx`, `src/device.ts`, `src/AppUpdate.tsx`, `vite.config.ts`, `public/manifest.webmanifest` |
 | Screens and mobile paging | `src/pages/Overview.tsx`, `src/pages/Entry.tsx`, `src/pages/Records.tsx`, `src/pages/Settings.tsx`, `src/OrderPages.tsx`, `src/components.tsx`, `src/styles.css` |
 | Business rules and data | `src/model.ts`, `src/money.ts`, `src/ledger.ts`, `src/storage.ts`, `src/backup.ts`, `src/session.tsx` |
+| Google Drive backup | `src/DriveBackup.tsx`, `src/drive-sync.ts`, `src/drive-client.ts`, `api/google-drive/`, `server/google-drive.ts` |
 | JPG receipt | `src/ReceiptDownload.tsx`, `src/Receipt.tsx`, `src/receipt-data.ts`, `src/receipt.css`, `src/receipt-bts.css`, `src/receipt-artwork.jpg`, `src/receipt-bts-artwork.jpg` |
-| Automated checks | `tests/ledger.test.ts` for pricing and business rules, `tests/storage.test.ts` for draft persistence, stock edits and deletion, backups, and update safety |
+| Automated checks | `tests/ledger.test.ts` for business rules, `tests/storage.test.ts` for device persistence and restore, `tests/drive.test.ts` for OAuth, upload retries, and competing Drive copies |
 
 The automated suite uses Node's test runner and `fake-indexeddb`. Physical phone layout, gesture behavior, JPG rendering, and service worker upgrades should be checked on the target phone by the owner.
 

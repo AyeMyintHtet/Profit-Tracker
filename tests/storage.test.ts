@@ -4,13 +4,13 @@ import { beforeEach, test } from 'node:test'
 import { encodeBackup, readBackup } from '../src/backup.ts'
 import { blankLine, emptyLedger } from '../src/model.ts'
 import { dashboard, makeDraft, onHand, postDraft } from '../src/ledger.ts'
-import { autosaveDraft, confirmDraft, deleteExchange, deleteExpense, deleteStock, discardDraft, importBackup, readRecords, saveDraft, startDraft, waitForDraftSaves } from '../src/storage.ts'
+import { autosaveDraft, confirmDraft, deleteExchange, deleteExpense, deleteStock, discardDraft, importBackup, readDriveSnapshot, readDriveState, readRecords, readRecoveryCopies, readRecoveryCopy, saveDraft, startDraft, waitForDraftSaves } from '../src/storage.ts'
 
 beforeEach(async () => {
   await importBackup(readBackup(encodeBackup({ ledger: emptyLedger(), drafts: [] })))
 })
 
-test('offline edits survive reopening, export includes the latest keystroke, and reconnect confirms only once', async () => {
+test('offline edits survive reopening and a new order confirms and queues a backup only once', async () => {
   const draft = await startDraft('order')
   assert.ok(draft.kind === 'order')
   assert.deepEqual(draft.lines, [])
@@ -25,9 +25,8 @@ test('offline edits survive reopening, export includes the latest keystroke, and
     assert.deepEqual(records.drafts, [second])
     assert.equal(readBackup(encodeBackup(records)).drafts[0].revision, 2)
   })])
-  await assert.rejects(confirmDraft(draft.id, 2, () => false), /back online/)
   assert.equal(dashboard((await readRecords()).ledger).sellMmk, 0)
-  const results = await Promise.allSettled([confirmDraft(draft.id, 2, () => true), confirmDraft(draft.id, 2, () => true)])
+  const results = await Promise.allSettled([confirmDraft(draft.id, 2, () => false), confirmDraft(draft.id, 2, () => false)])
   assert.deepEqual(results.map(x => x.status), ['fulfilled', 'rejected'])
   const records = await readRecords()
   assert.equal(records.drafts.length, 0)
@@ -36,8 +35,40 @@ test('offline edits survive reopening, export includes the latest keystroke, and
   assert.equal(records.ledger.stock.length, 1)
   assert.equal(dashboard(records.ledger).finalMmk, 3500)
   assert.equal(dashboard(records.ledger).invest.value, 12.5)
+  const drive = await readDriveState()
+  assert.ok(drive.revision)
+  assert.equal(drive.queued, drive.revision)
   await assert.rejects(saveDraft({ ...second, revision: 3 }, 2), /Reopen/)
   assert.equal((await readRecords()).drafts.length, 0)
+})
+
+test('Drive restore checks for changes after preview and retains the device copy atomically', async () => {
+  const expense = await startDraft('expense')
+  assert.equal(expense.kind, 'expense')
+  await saveDraft({ ...expense, description: 'Delivery', amount: '20', revision: 1 }, 0)
+  await confirmDraft(expense.id, 1, () => false)
+  const incoming = readBackup(encodeBackup({ ledger: emptyLedger(), drafts: [] }))
+  const snap = await readDriveSnapshot()
+  const restore = {
+    expected: snap.records, account: null, deviceRevision: snap.drive.revision,
+    baseIds: ['copy-1'], fromDrive: { id: 'copy-1', date: incoming.exportedAt },
+  }
+
+  const edit = await startDraft('editExpense', expense.id)
+  await assert.rejects(confirmDraft(edit.id, 0, () => false), /back online/)
+  await assert.rejects(importBackup(incoming, restore), /Device records changed/)
+  assert.equal((await readRecoveryCopies()).length, 0)
+  assert.equal((await readRecords()).ledger.expenses[0].id, expense.id)
+
+  const current = await readDriveSnapshot()
+  await importBackup(incoming, { ...restore, expected: current.records })
+  assert.deepEqual(await readRecords(), { ledger: emptyLedger(), drafts: [] })
+  const [copy] = await readRecoveryCopies()
+  assert.equal((await readRecoveryCopy(copy.id)).ledger.expenses[0].id, expense.id)
+  const stored = await readDriveState()
+  assert.deepEqual(stored.baseIds, ['copy-1'])
+  assert.equal(stored.lastBackup?.revision, stored.revision)
+  assert.equal(stored.queued, null)
 })
 
 test('an app update waits for the latest draft and blocks if that save fails', async () => {

@@ -7,6 +7,7 @@ import { encodeBackup, readBackup } from '../backup'
 import type { Backup } from '../backup'
 import { importBackup, readRecords } from '../storage'
 import { errorMessage, useTracker } from '../session'
+import { DriveBackupSettings } from '../DriveBackup'
 
 function Transfer() {
   const { data, refresh } = useTracker()
@@ -82,6 +83,7 @@ export function Settings({ fontSize, changeFontSize }: ReturnType<typeof useFont
         <div className="font-scale-labels" aria-hidden="true"><span>Smaller</span><span>Normal</span><span>Larger</span></div>
       </div>
     </section>
+    <DriveBackupSettings />
     <Transfer />
     <section className="panel form-section"><h2><MonitorSmartphone size={20} />Home Screen app</h2>
       {device.installed ? <p className="success"><Check size={17} />Installed on this device</p> :

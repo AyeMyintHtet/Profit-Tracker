@@ -15,9 +15,13 @@ Open the URL printed by Vite. Use `npm run typecheck` to check TypeScript and `n
 
 ## Offline use and backups
 
-The deployed app can be added to your home screen through **Settings → Home Screen app**. After the app has loaded and cached its files, you can edit drafts offline. Confirm drafts once you reconnect.
+The deployed app can be added to your home screen through **Settings → Home Screen app**. After the app has loaded and cached its files, confirm new orders, stock purchases, general costs, and exchanges offline. You can also save a draft and finish it later.
 
-Records and drafts are stored in IndexedDB in the current browser. To back up or move your data, go to **Settings → Transfer records** and download a `.txt` backup. Import that file on the destination device. Review the preview before confirming, since import replaces the records and drafts on that device.
+Open **Settings → Google Drive backup** to connect a Google account. Profit Tracker saves a dated backup after new records are confirmed and uploads pending backups when the app is open and online. The badge beside **Profit Tracker** shows backup progress or when you need to reconnect. To restore on a new phone, connect the same Google account and preview a dated backup. Profit Tracker saves a recovery copy of the device’s existing records and drafts before replacing them.
+
+Use **Settings → Transfer records** to download or import a manual `.txt` backup. Review the preview before importing because that replaces the records and drafts on the device.
+
+Google Drive uses Vercel functions and the production OAuth callback at `https://hsuconnection.ayecalc.com/api/google-drive/callback`. Configure `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` as server-side Production variables and enable the Google Drive API. While the Google OAuth app is in Testing, add each test account under **Google Auth Platform → Audience**.
 
 ## Project layout
 
