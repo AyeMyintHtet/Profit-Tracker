@@ -392,6 +392,8 @@ input::placeholder { color: var(--muted); opacity: 1; }
   .brand { min-height: 40px; }
   .brand img { width: 29px; height: 29px; }
   .workspace { padding-block: 16px calc(72px + env(safe-area-inset-bottom)); }
+  body:has(.order-pages) { min-height: 100svh; }
+  .workspace:has(.order-pages) { padding-bottom: var(--orders-nav-height, calc(72px + env(safe-area-inset-bottom))); }
   .editing .workspace { padding-bottom: calc(20px + env(safe-area-inset-bottom) + var(--keyboard-inset, 0px)); }
   .back-bar { margin-top: -5px; }
   .page-title { gap: 8px; margin-bottom: 14px; }
@@ -416,6 +418,8 @@ input::placeholder { color: var(--muted); opacity: 1; }
   .section-head:not(.bare) { min-height: 46px; padding: 6px 12px; }
   .list-row, .order-row { min-height: 50px; padding: 8px 12px; gap: 8px; }
   .order-pages { position: relative; }
+  .order-pages .order-row { padding-block: 5px; line-height: 1.35; }
+  .order-pages :is(.row-title, .order-amount) { gap: 2px; }
   .order-page-probe { position: absolute; inset-inline: 0; top: 0; height: 0; overflow: hidden; visibility: hidden; }
   .order-page-rows { overflow: hidden auto; touch-action: pan-y pinch-zoom; }
   .order-page-outgoing { display: none; }

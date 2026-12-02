@@ -37,6 +37,7 @@ export function OrderPages({ orders, book, viewKey, renderTools, empty }: {
 
     const header = document.querySelector('.topbar')
     const navigation = document.querySelector('.bottom-nav')
+    const workspace = surface.closest('main')
     const viewport = window.visualViewport
     let heights = measureRows()
     let frame = 0
@@ -47,7 +48,9 @@ export function OrderPages({ orders, book, viewKey, renderTools, empty }: {
     function measurePages() {
       frame = 0
       const viewportBottom = viewport?.height ?? window.innerHeight
-      const bottom = Math.min(viewportBottom, navigation?.getBoundingClientRect().top ?? viewportBottom)
+      const navigationBounds = navigation?.getBoundingClientRect()
+      const bottom = Math.min(viewportBottom, navigationBounds?.top ?? viewportBottom)
+      workspace?.style.setProperty('--orders-nav-height', `${navigationBounds?.height ?? 0}px`)
       const headerHeight = header?.getBoundingClientRect().height ?? 0
       // Measure from the document position so scrolling or swapping pages cannot change the available height.
       const top = Math.max(surface!.getBoundingClientRect().top + window.scrollY, headerHeight)
@@ -73,7 +76,6 @@ export function OrderPages({ orders, book, viewKey, renderTools, empty }: {
       heights = measureRows()
       schedule()
     })
-    const workspace = surface.closest('main')
     for (const element of [measurements, header, navigation, workspace?.querySelector('.page-title'), workspace?.querySelector('.drafts'), surface.previousElementSibling]) {
       if (element) observer.observe(element)
     }
@@ -83,6 +85,7 @@ export function OrderPages({ orders, book, viewKey, renderTools, empty }: {
     return () => {
       cancelAnimationFrame(frame)
       observer.disconnect()
+      workspace?.style.removeProperty('--orders-nav-height')
       window.removeEventListener('resize', schedule)
       viewport?.removeEventListener('resize', schedule)
     }
