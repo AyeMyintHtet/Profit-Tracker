@@ -21,9 +21,11 @@ const saleLineSchema = z.object({
   totalMmk: whole, totalThb: thb.nullable(), thbPartial: z.boolean(),
   deliveryThb: thb.nullable().optional(), deliveryMmk: whole.optional(),
 })
+const receiptCurrency = z.enum(['MMK', 'THB']).optional()
 export const orderSchema = z.object({
   id, customerId: id, number: whole.positive(), date, lines: z.array(saleLineSchema).min(1),
-  leftMmk: whole, deliveryThb: thb.nullable().optional(), deliveryMmk: whole.optional(), discountMmk: whole.optional(), roundUpMmk: whole.optional(),
+  receiptCurrency,
+  leftMmk: whole, leftThb: thb.optional(), deliveryThb: thb.nullable().optional(), deliveryMmk: whole.optional(), discountMmk: whole.optional(), roundUpMmk: whole.optional(),
 })
 export const exchangeSchema = z.object({ id, date, mmk: whole.positive(), thb: thb.positive() })
 export const expenseSchema = z.object({ id, date, description: z.string().trim().min(1), thb: thb.positive() })
@@ -46,7 +48,7 @@ const draftLineSchema = z.object({
   deliveryThb: text.optional(), chargeDelivery: z.boolean().optional(), roundUpMmk: text.optional(),
 })
 const orderInputs = {
-  customer: text, payment: z.enum(['unpaid', 'partial', 'paid']), left: text,
+  customer: text, payment: z.enum(['unpaid', 'partial', 'paid']), left: text, receiptCurrency, collectInReceiptCurrency: z.boolean().optional(),
   deliveryThb: text.optional(), quotedRate: text.optional(), chargeDelivery: z.boolean().optional(), discountMmk: text.optional(), roundUpMmk: text.optional(),
 }
 export const draftSchema = z.discriminatedUnion('kind', [
@@ -55,7 +57,7 @@ export const draftSchema = z.discriminatedUnion('kind', [
   z.object({ ...draftBase, kind: z.literal('stock'), ...itemInputs }),
   z.object({ ...draftBase, kind: z.literal('editStock'), ...stockInputs, stockId: id, startingVersion: text }),
   z.object({ ...draftBase, kind: z.literal('costs'), stockId: id, buyThb: text, actualCargoThb: text }),
-  z.object({ ...draftBase, kind: z.literal('balance'), orderId: id, left: text, previousLeft: whole }),
+  z.object({ ...draftBase, kind: z.literal('balance'), orderId: id, left: text, previousLeft: z.union([whole, thb]), paymentCurrency: receiptCurrency }),
   z.object({ ...draftBase, kind: z.literal('expense'), description: text, amount: text }),
   z.object({ ...draftBase, kind: z.literal('editExpense'), expenseId: id, startingVersion: text, description: text, amount: text }),
   z.object({ ...draftBase, kind: z.literal('exchange'), openingMmk: whole, remaining: text, received: text }),
@@ -65,6 +67,7 @@ export const draftSchema = z.discriminatedUnion('kind', [
 export type Ledger = z.infer<typeof ledgerSchema>
 export type Stock = z.infer<typeof stockSchema>
 export type Expense = z.infer<typeof expenseSchema>
+export type Exchange = z.infer<typeof exchangeSchema>
 export type Order = z.infer<typeof orderSchema>
 export type SaleLine = z.infer<typeof saleLineSchema>
 export type Draft = z.infer<typeof draftSchema>

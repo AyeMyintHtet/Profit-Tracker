@@ -95,12 +95,12 @@ function summarizeThb(lines: SaleLine[], deliveryThb: number) {
   }
 }
 
-function adjustmentThb(discount: number, roundUp: number, rate: number | null, grossMmk: number | null, grossThb: number | null) {
-  if (!discount && !roundUp) return 0
+function adjustmentsThb(discount: number, roundUp: number, rate: number | null, grossMmk: number | null, grossThb: number | null) {
+  if (!discount && !roundUp) return { discount: 0, roundUp: 0 }
   if (rate === null || grossMmk === null || grossThb === null) return null
   // A full discount clears the entire quoted THB amount, including any conversion rounding.
   const discountThb = !discount ? 0 : discount === grossMmk ? grossThb : Math.min(grossThb, mmkToThb(discount, rate))
-  return sum([mmkToThb(roundUp, rate), -discountThb])
+  return { discount: discountThb, roundUp: mmkToThb(roundUp, rate) }
 }
 
 export function draftOrderPricing(draft: OrderDraft, grossMmk: number | null, grossThb: number | null) {
@@ -109,7 +109,8 @@ export function draftOrderPricing(draft: OrderDraft, grossMmk: number | null, gr
     if (grossMmk !== null && discountMmk > grossMmk) throw new InputIssue('discountMmk', 'Discount cannot exceed the total before discount.')
     const rate = discountMmk ? readNumber(draftOrderRate(draft) ?? '', 'rate', 'quotedRate') : null
     if (discountMmk && rate === null) throw new InputIssue('quotedRate', 'Enter the quoted exchange rate for the discount.')
-    const changeThb = adjustmentThb(discountMmk, 0, rate, grossMmk, grossThb)
+    const adjustment = adjustmentsThb(discountMmk, 0, rate, grossMmk, grossThb)
+    const changeThb = adjustment === null ? null : 0 - adjustment.discount
     const totalMmk = grossMmk === null ? null : sum([grossMmk, -discountMmk])
     const totalThb = grossThb === null || changeThb === null ? null : sum([grossThb, changeThb])
     return { discountMmk, totalMmk, totalThb, changeThb }
@@ -119,16 +120,36 @@ export function draftOrderPricing(draft: OrderDraft, grossMmk: number | null, gr
   }
 }
 
-function savedAdjustmentThb(order: Order, grossThb: number | null) {
-  if (!order.discountMmk && !order.roundUpMmk) return 0
-  return adjustmentThb(order.discountMmk ?? 0, order.roundUpMmk ?? 0, orderRate(order.lines.map(line => line.rate)) ?? null,
+function savedAdjustmentsThb(order: Order, grossThb: number | null) {
+  return adjustmentsThb(order.discountMmk ?? 0, order.roundUpMmk ?? 0, orderRate(order.lines.map(line => line.rate)) ?? null,
     sum([orderSubtotalMmk(order), orderDelivery(order).chargedMmk]), grossThb)
 }
 
+export function orderThbPricing(order: Order) {
+  const shipping = orderDelivery(order).chargedThb
+  const { value: subtotal, partial } = summarizeThb(order.lines, shipping)
+  const adjustment = savedAdjustmentsThb(order, subtotal)
+  const total = subtotal === null || adjustment === null ? null : sum([subtotal, adjustment.roundUp, -adjustment.discount])
+  return { subtotal, total, partial, shipping, discount: adjustment?.discount ?? 0, roundUp: adjustment?.roundUp ?? 0 }
+}
+
 export function orderThb(order: Order) {
-  const { value, partial } = summarizeThb(order.lines, orderDelivery(order).chargedThb)
-  const change = savedAdjustmentThb(order, value)
-  return { value: value === null || change === null ? null : sum([value, change]), partial }
+  const { total, partial } = orderThbPricing(order)
+  return { value: total, partial }
+}
+
+export function orderPayment(order: Order) {
+  if (order.leftThb === undefined) return { currency: 'MMK' as const, total: orderMmk(order), left: order.leftMmk }
+  const { value, partial } = orderThb(order)
+  if (value === null || partial) throw new Error('This order is missing its THB total.')
+  return { currency: 'THB' as const, total: value, left: order.leftThb }
+}
+
+export function draftPaymentCurrency(draft: OrderDraft, original?: Order) {
+  const currency = draft.receiptCurrency ?? original?.receiptCurrency ?? 'MMK'
+  // Older THB receipts still collected MMK unless the user explicitly changes the payment currency.
+  if (currency === 'THB' && !draft.collectInReceiptCurrency && original?.leftThb === undefined) return 'MMK'
+  return currency
 }
 
 export function orderProfitThb(book: Ledger, order: Order) {
@@ -138,7 +159,8 @@ export function orderProfitThb(book: Ledger, order: Order) {
     return !purchase || line.totalThb === null || line.thbPartial ? null : lineProfitThb(line.totalThb, line.quantity, purchase)
   })
   const delivery = orderDelivery(order)
-  const change = savedAdjustmentThb(order, summarizeThb(order.lines, delivery.chargedThb).value)
+  const adjustment = savedAdjustmentsThb(order, summarizeThb(order.lines, delivery.chargedThb).value)
+  const change = adjustment === null ? null : sum([adjustment.roundUp, -adjustment.discount])
   return orderProfitAfterDelivery(profits, delivery.pending ? null : delivery.costThb, delivery.chargedThb, change)
 }
 
@@ -186,7 +208,10 @@ export function dashboard(book: Ledger) {
   const thb = quoted.flatMap(total => total.value === null ? [] : [total.value])
   const sellThb = quoted.length && !thb.length ? null : sum(thb)
   const sellPartial = thb.length > 0 && quoted.some(total => total.value === null || total.partial)
-  const sellMmk = sum(book.orders.map(orderMmk))
+  const mmkOrders = book.orders.filter(order => order.leftThb === undefined)
+  const thbOrders = book.orders.filter(order => order.leftThb !== undefined)
+  const sellMmk = sum(mmkOrders.map(orderMmk))
+  const directSalesThb = thbOrders.length ? sum(thbOrders.map(order => orderPayment(order).total)) : null
   const stockInvest = stockValue(book.stock, item => item.quantity)
   const deliveryCostsThb = sum(book.orders.map(order => orderDelivery(order).costThb))
   const generalThb = sum(book.expenses.map(cost => cost.thb))
@@ -195,16 +220,19 @@ export function dashboard(book: Ledger) {
     value: stockInvest.value === null && !hasOtherCosts ? null : sum([stockInvest.value ?? 0, deliveryCostsThb, generalThb]),
     partial: stockInvest.partial || (stockInvest.value === null && hasOtherCosts),
   }
-  const receivedThb = sum(book.exchanges.map(exchange => exchange.thb))
+  const suspendThb = sum(thbOrders.map(order => order.leftThb ?? 0))
+  const directReceivedThb = sum([directSalesThb ?? 0, -suspendThb])
+  const exchangedThb = sum(book.exchanges.map(exchange => exchange.thb))
+  const receivedThb = sum([directReceivedThb, exchangedThb])
   const profitThb = invest.value === null || invest.partial ? null : sum([receivedThb, -invest.value])
-  const suspendMmk = sum(book.orders.map(order => order.leftMmk))
+  const suspendMmk = sum(mmkOrders.map(order => order.leftMmk))
   return {
     invest,
     sold: stockValue(book.stock, item => item.quantity - (units.get(item.id) ?? 0)),
     unsold: stockValue(book.stock, item => units.get(item.id) ?? 0),
-    sellMmk, sellThb, sellPartial, generalThb, deliveryCostsThb, profitThb, suspendMmk,
+    sellMmk, sellThb, sellPartial, directSalesThb, generalThb, deliveryCostsThb, profitThb, suspendMmk, suspendThb,
     finalMmk: sellMmk - suspendMmk - sum(book.exchanges.map(exchange => exchange.mmk)),
-    receivedThb,
+    receivedThb, directReceivedThb, exchangedThb,
   }
 }
 
@@ -214,7 +242,7 @@ export function makeDraft(kind: DraftKind, book: Ledger, target?: string): Draft
   switch (kind) {
     case 'order': {
       const lines = target && book.stock.some(item => item.id === target) ? [{ ...blankLine(), stockId: target }] : []
-      return { ...base, kind, customer: '', lines, payment: 'unpaid', left: '' }
+      return { ...base, kind, customer: '', lines, payment: 'unpaid', left: '', receiptCurrency: 'MMK', collectInReceiptCurrency: true }
     }
     case 'editOrder': {
       const order = book.orders.find(item => item.id === target)
@@ -235,9 +263,10 @@ export function makeDraft(kind: DraftKind, book: Ledger, target?: string): Draft
           rate: line.rate !== null && line.rate < 1e-6 ? line.rate.toFixed(8).replace(/0+$/, '') : String(line.rate ?? ''),
         }
       })
-      const payment = order.leftMmk === 0 ? 'paid' : order.leftMmk === orderMmk(order) ? 'unpaid' : 'partial'
+      const { left, total } = orderPayment(order)
+      const payment = left === 0 ? 'paid' : left === total ? 'unpaid' : 'partial'
       return { ...base, kind, date: order.date, customer: book.customers.find(item => item.id === order.customerId)?.name ?? '',
-        lines, payment, left: String(order.leftMmk),
+        lines, payment, left: String(left), receiptCurrency: order.receiptCurrency ?? 'MMK',
         discountMmk: String(order.discountMmk ?? ''), orderId: order.id, startingVersion: version }
     }
     case 'stock':
@@ -268,7 +297,8 @@ export function makeDraft(kind: DraftKind, book: Ledger, target?: string): Draft
     case 'balance': {
       const order = book.orders.find(order => order.id === target)
       if (!order) throw new Error('This order is unavailable.')
-      return { ...base, kind, orderId: order.id, previousLeft: order.leftMmk, left: String(order.leftMmk) }
+      const { currency, left } = orderPayment(order)
+      return { ...base, kind, orderId: order.id, previousLeft: left, left: String(left), paymentCurrency: currency }
     }
     case 'costs': {
       const stock = book.stock.find(stock => stock.id === target)
@@ -284,8 +314,8 @@ function stockCosts(input: { buyThb: string; actualCargoThb: string }, prefix = 
     actualCargoThb: readNumber(input.actualCargoThb, 'thb', prefix + 'actualCargoThb'),
   }
 }
-function leftToGet(raw: string, max: number) {
-  const left = readNumber(raw, 'mmk', 'left', true)
+function leftToGet(raw: string, max: number, currency: 'THB' | 'MMK') {
+  const left = readNumber(raw, currency === 'THB' ? 'thb' : 'mmk', 'left', true)
   if (left > max) throw new InputIssue('left', 'Left to get cannot exceed the order total.')
   return left
 }
@@ -346,16 +376,21 @@ function confirmOrder(book: Ledger, draft: OrderDraft, original?: Order, reserve
   if (pricing.issue) throw pricing.issue
   const total = pricing.totalMmk
   if (total === null) throw new InputIssue('customer', 'The order total is incomplete.')
-  if (lines.some(line => line.roundUpMmk) && pricing.totalThb !== null && pricing.totalThb > Number.MAX_SAFE_INTEGER / 100) {
+  const currency = draftPaymentCurrency(draft, original)
+  const paymentTotal = currency === 'THB' ? pricing.totalThb : total
+  if (paymentTotal === null) throw new InputIssue('quotedRate', 'Complete the THB total before confirming the order.')
+  if ((currency === 'THB' || lines.some(line => line.roundUpMmk)) && pricing.totalThb !== null && pricing.totalThb > Number.MAX_SAFE_INTEGER / 100) {
     throw new InputIssue('customer', 'The order would exceed the supported THB total.')
   }
-  if (!Number.isSafeInteger(grossMmk) || !Number.isSafeInteger(dashboard(book).sellMmk + total)) {
+  if (!Number.isSafeInteger(grossMmk) || (currency === 'MMK' && !Number.isSafeInteger(dashboard(book).sellMmk + total))) {
     throw new InputIssue('customer', 'The order would exceed the supported MMK total.')
   }
-  const leftMmk = draft.payment === 'unpaid' ? total : draft.payment === 'paid' ? 0 : leftToGet(draft.left, total)
+  const left = draft.payment === 'unpaid' ? paymentTotal : draft.payment === 'paid' ? 0 : leftToGet(draft.left, paymentTotal, currency)
   const number = original?.number ?? book.orders.reduce((highest, order) => Math.max(highest, order.number), 0) + 1
   const id = original?.id ?? newOrderId([...book.orders.map(order => order.id), ...reservedIds, draft.id])
-  const order: Order = { id, customerId: customer.id, number, date: draft.date, lines, leftMmk,
+  const order: Order = { id, customerId: customer.id, number, date: draft.date, lines, leftMmk: currency === 'MMK' ? left : 0,
+    ...(currency === 'THB' ? { leftThb: left } : {}),
+    receiptCurrency: draft.receiptCurrency ?? original?.receiptCurrency ?? 'MMK',
     ...(pricing.discountMmk ? { discountMmk: pricing.discountMmk } : {}) }
   return {
     ...book, customers: existing ? book.customers : [...book.customers, customer],
@@ -409,12 +444,16 @@ export function postDraft(book: Ledger, draft: Draft, reservedIds: readonly stri
     case 'balance': {
       const order = book.orders.find(item => item.id === draft.orderId)
       if (!order) throw new Error('This order is unavailable.')
-      if (order.leftMmk !== draft.previousLeft) throw new InputIssue('left', 'The balance has changed. Refresh the starting balance.')
-      const leftMmk = leftToGet(draft.left, orderMmk(order))
-      if (dashboard(book).finalMmk + order.leftMmk - leftMmk < 0) {
+      const payment = orderPayment(order)
+      if (payment.left !== draft.previousLeft || payment.currency !== (draft.paymentCurrency ?? 'MMK')) {
+        throw new InputIssue('left', 'The balance has changed. Refresh the starting balance.')
+      }
+      const left = leftToGet(draft.left, payment.total, payment.currency)
+      if (payment.currency === 'MMK' && dashboard(book).finalMmk + payment.left - left < 0) {
         throw new InputIssue('left', 'This would take back MMK that has already been exchanged.')
       }
-      return { ...book, orders: book.orders.map(item => item.id === order.id ? { ...item, leftMmk } : item) }
+      const balance = payment.currency === 'THB' ? { leftThb: left } : { leftMmk: left }
+      return { ...book, orders: book.orders.map(item => item.id === order.id ? { ...item, ...balance } : item) }
     }
     case 'expense':
     case 'editExpense': {

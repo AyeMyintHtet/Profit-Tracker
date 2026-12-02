@@ -8,7 +8,7 @@ import type { Draft, DraftKind, Ledger, Order } from './model'
 import { errorMessage, useTracker } from './session'
 import { InputIssue, money, numberInputError, readNumber } from './money'
 import type { NumberKind } from './money'
-import { orderMmk } from './ledger'
+import { orderPayment } from './ledger'
 
 export const kindLabels: Record<DraftKind, string> = {
   order: 'New order', editOrder: 'Edit order', stock: 'Add stock', editStock: 'Edit stock', balance: 'Update balance', costs: 'Edit stock costs',
@@ -64,17 +64,18 @@ export function Empty({ icon: Icon, title, children }: { icon: LucideIcon; title
   return <div className="empty"><div className="empty-icon"><Icon size={26} strokeWidth={1.5} /></div>
     <h3>{title}</h3>{children && <div className="empty-action">{children}</div>}</div>
 }
-export function Payment({ left }: { left: number }) {
-  return left > 0 ? <span className="payment due">Left to get · {money(left, 'MMK')}</span>
+export function Payment({ left, currency }: { left: number; currency: 'MMK' | 'THB' }) {
+  return left > 0 ? <span className="payment due">Left to get · {money(left, currency)}</span>
     : <span className="payment paid"><CheckCheck size={16} />Fully paid</span>
 }
 export function OrderRow({ order, book }: { order: Order; book: Ledger }) {
   const customer = customerName(book, order)
+  const { left, total, currency } = orderPayment(order)
   const incompleteThb = order.lines.some(line => line.totalThb === null || line.thbPartial)
-  return <Link className={'order-row' + (order.leftMmk ? ' outstanding' : '')} to={'/orders/' + order.id}>
+  return <Link className={'order-row' + (left ? ' outstanding' : '')} to={'/orders/' + order.id}>
     <span className="row-title"><strong>{customer}</strong><small>{orderNumber(order)} · {shortDate(order.date)}</small>
       {incompleteThb && <span className="order-thb-status">Partial THB</span>}</span>
-    <span className="order-amount"><b>{money(orderMmk(order), 'MMK')}</b><Payment left={order.leftMmk} /></span>
+    <span className="order-amount"><b>{money(total, currency)}</b><Payment left={left} currency={currency} /></span>
   </Link>
 }
 export function DraftList({ drafts }: { drafts: Draft[] }) {

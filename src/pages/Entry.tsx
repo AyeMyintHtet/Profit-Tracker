@@ -5,7 +5,7 @@ import { ArrowLeftRight, Box, Check, ChevronDown, ChevronUp, CircleDollarSign, C
 import type { LucideIcon } from 'lucide-react'
 import { blankLine } from '../model'
 import type { Draft, DraftLine, DraftOf, Ledger, Order, Stock } from '../model'
-import { dashboard, draftDeliveryPricing, draftOrderPricing, draftOrderRate, itemTotalWithDelivery, onHand, orderEditContext, orderMmk, pricedDraftLines, summarizeDelivery, withItemCharges } from '../ledger'
+import { dashboard, draftDeliveryPricing, draftOrderPricing, draftOrderRate, draftPaymentCurrency, itemTotalWithDelivery, onHand, orderEditContext, orderPayment, pricedDraftLines, summarizeDelivery, withItemCharges } from '../ledger'
 import { draftLineProfit, draftLineTotals, InputIssue, money, orderProfitAfterDelivery, readNumber, sum } from '../money'
 import { autosaveDraft, confirmDraft, discardDraft, saveDraft } from '../storage'
 import { errorMessage, useOnline, useTracker } from '../session'
@@ -179,6 +179,7 @@ function OrderFields({ draft: saved, book, original, update, error }: {
   }, [deleteTarget])
 
   const draft = withItemCharges(saved, original)
+  const paymentCurrency = draftPaymentCurrency(draft, original)
   const units = onHand(book)
   const rate = draftOrderRate(draft)
   const lines = pricedDraftLines(draft)
@@ -291,8 +292,21 @@ function OrderFields({ draft: saved, book, original, update, error }: {
         {([['unpaid', 'Unpaid'], ['partial', 'Partly paid'], ['paid', 'Fully paid']] as const).map(([value, label]) =>
           <label key={value}><input type="radio" name="payment" value={value} checked={draft.payment === value}
             onChange={() => update({ ...draft, payment: value })} /><span>{label}</span></label>)}</div></fieldset>
-      {draft.payment === 'partial' && <Field name="left" label="Left to get" numeric="mmk" unit="MMK" required value={draft.left}
-        onChange={left => update({ ...draft, left })} />}
+      <fieldset className="choice-group"><legend>Receipt currency</legend><div className="choices">
+        {(['MMK', 'THB'] as const).map(receiptCurrency => <label key={receiptCurrency}>
+          <input type="radio" name="receiptCurrency" value={receiptCurrency} checked={(draft.receiptCurrency ?? 'MMK') === receiptCurrency}
+            onChange={() => update({ ...draft, receiptCurrency, collectInReceiptCurrency: true,
+              left: receiptCurrency === paymentCurrency ? draft.left : '' })} /><span>{receiptCurrency}</span>
+        </label>)}
+      </div></fieldset>
+      {draft.receiptCurrency === 'THB' && paymentCurrency === 'MMK' ? <div>
+        <p className="section-help">This order currently uses MMK for payments.</p>
+        <button type="button" className="button secondary" onClick={() => update({ ...draft, collectInReceiptCurrency: true, left: '' })}>
+          Record payments in THB
+        </button>
+      </div> : <p className="hint">Customer payments are recorded in this currency.</p>}
+      {draft.payment === 'partial' && <Field name="left" label="Left to get" numeric={paymentCurrency === 'THB' ? 'thb' : 'mmk'}
+        unit={paymentCurrency} required value={draft.left} onChange={left => update({ ...draft, left })} />}
     </Section>
     <div className={'subtotal line-profit' + (orderProfit !== null && orderProfit < 0 ? ' line-profit-alert' : '')}>
       <span>Order profit</span><strong>{money(orderProfit, 'THB')}</strong>
@@ -326,11 +340,14 @@ function Fields({ draft, book, update, error }: { draft: Draft; book: Ledger; up
     case 'balance': {
       const order = book.orders.find(item => item.id === draft.orderId)
       if (!order) return <Missing />
+      const payment = orderPayment(order)
       return <Section title={customerName(book, order)} icon={CircleDollarSign}>
-        <div className="subtotal"><span>Order {orderNumber(order)}</span><strong>{money(orderMmk(order), 'MMK')}</strong></div>
-        {order.leftMmk !== draft.previousLeft && <button type="button" className="button secondary" onClick={() =>
-          update({ ...draft, left: String(order.leftMmk), previousLeft: order.leftMmk })}>Refresh starting balance</button>}
-        <Field name="left" label="Left to get" numeric="mmk" unit="MMK" required value={draft.left} onChange={left => update({ ...draft, left })} />
+        <div className="subtotal"><span>Order {orderNumber(order)}</span><strong>{money(payment.total, payment.currency)}</strong></div>
+        {(payment.left !== draft.previousLeft || payment.currency !== (draft.paymentCurrency ?? 'MMK')) &&
+          <button type="button" className="button secondary" onClick={() =>
+            update({ ...draft, left: String(payment.left), previousLeft: payment.left, paymentCurrency: payment.currency })}>Refresh starting balance</button>}
+        <Field name="left" label="Left to get" numeric={payment.currency === 'THB' ? 'thb' : 'mmk'} unit={payment.currency}
+          required value={draft.left} onChange={left => update({ ...draft, left })} />
         <button type="button" className="button secondary" onClick={() => update({ ...draft, left: '0' })}><Check size={17} />Mark fully paid</button></Section>
     }
     case 'exchange':

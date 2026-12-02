@@ -37,13 +37,13 @@ export function Receipt({ order, customer, design = 'default' }: { order: Order;
       <ReceiptArtwork className="receipt-items-art right" src={source} />
       <table>
         <colgroup><col className="receipt-quantity" /><col /><col className="receipt-price" /></colgroup>
-        <thead><tr><th scope="col" aria-label="Quantity">Qty</th><th scope="col">Item</th><th scope="col">{design === 'bts' ? 'Price' : 'Price(mmk)'}</th></tr></thead>
-        <tbody>{receipt.items.map(({ line, priceMmk }) => <tr key={line.id}>
+        <thead><tr><th scope="col" aria-label="Quantity">Qty</th><th scope="col">Item</th><th scope="col">{design === 'bts' ? 'Price' : `Price(${receipt.currency})`}</th></tr></thead>
+        <tbody>{receipt.items.map(({ line, price }) => <tr key={line.id}>
           <td>{line.quantity}x</td>
           <td><div>{line.product}</div>
             {line.variant && <div>{line.variant}</div>}
             {line.description && <div>{line.description}</div>}</td>
-          <td>{amount(priceMmk)}</td>
+          <td>{amount(price)}</td>
         </tr>)}</tbody>
       </table>
     </div>
@@ -51,9 +51,9 @@ export function Receipt({ order, customer, design = 'default' }: { order: Order;
       <ReceiptArtwork className="receipt-summary-art left" src={source} />
       <ReceiptArtwork className="receipt-summary-art right" src={source} />
       <dl>
-        <div><dt>Subtotal:</dt><dd>{money(receipt.subtotal, 'MMK')}</dd></div>
-        {receipt.discount > 0 && <div><dt>Discount:</dt><dd>−{money(receipt.discount, 'MMK')}</dd></div>}
-        <div className="receipt-total"><dt>TOTAL:</dt><dd>{money(receipt.total, 'MMK')}</dd></div>
+        <div><dt>Subtotal:</dt><dd>{money(receipt.subtotal, receipt.currency)}</dd></div>
+        {receipt.discount > 0 && <div><dt>Discount:</dt><dd>−{money(receipt.discount, receipt.currency)}</dd></div>}
+        <div className="receipt-total"><dt>TOTAL:</dt><dd>{money(receipt.total, receipt.currency)}</dd></div>
       </dl>
     </div>
     <footer className="receipt-footer">

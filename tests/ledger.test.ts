@@ -177,7 +177,7 @@ test('each item charges its own delivery once across all units at the quoted ord
   assert.deepEqual(order.lines.map(line => [line.rate, line.totalThb]), [[100, 100], [100, 300]])
   assert.deepEqual(order.lines.map(line => [line.deliveryThb, line.deliveryMmk]), [[6.25, 625], [3.75, 375]])
   const receipt = receiptData(order, 'May')
-  assert.deepEqual(receipt.items.map(item => item.priceMmk), [10625, 30375])
+  assert.deepEqual(receipt.items.map(item => item.price), [10625, 30375])
   assert.equal(receipt.subtotal, 41000)
   assert.equal(orderMmk(order), 41000)
   assert.equal(order.leftMmk, 41000)
@@ -267,7 +267,7 @@ test('each item round-up applies once across its units and follows the item thro
   assert.equal(orderThb(order).value, 420)
   assert.equal(orderProfitThb(posted, order), 229)
   const receipt = receiptData(order, 'May')
-  assert.deepEqual(receipt.items.map(item => [item.priceMmk, item.line.roundUpMmk]), [[39000, 17], [3000, 2]])
+  assert.deepEqual(receipt.items.map(item => [item.price, item.line.roundUpMmk]), [[39000, 17], [3000, 2]])
   assert.deepEqual([receipt.subtotal, receipt.roundUp, receipt.total], [42000, 0, 42000])
   const edit = makeDraft('editOrder', posted, order.id)
   assert.deepEqual(edit.lines.map(line => line.roundUpMmk), ['17', '2'])
@@ -283,7 +283,7 @@ test('each item round-up applies once across its units and follows the item thro
   for (const roundUpMmk of ['', '0']) {
     edit.lines[0].roundUpMmk = roundUpMmk
     const cleared = postDraft(posted, edit).orders[0]
-    assert.deepEqual(receiptData(cleared, 'May').items.map(item => item.priceMmk), [38983, 3000])
+    assert.deepEqual(receiptData(cleared, 'May').items.map(item => item.price), [38983, 3000])
     assert.equal(cleared.leftMmk, 41983)
   }
   assert.equal(orderMmk(postDraft(posted, { ...edit, lines: edit.lines.slice(1) }).orders[0]), 3000)
@@ -374,6 +374,65 @@ test('order edits protect exchanged money and detect stale purchase costs', () =
   assert.throws(() => postDraft(exchanged, edit), /already been exchanged/)
   const costs = { ...makeDraft('costs', book, draft.lines[0].id), buyThb: '5' }
   assert.throws(() => postDraft(postDraft(book, costs), edit), /purchase costs changed/)
+})
+
+test('receipt currency survives confirmation, backups and edits', () => {
+  const book = emptyLedger()
+  const draft = { ...makeDraft('order', book), customer: 'May', quotedRate: '100', discountMmk: '1250',
+    receiptCurrency: 'THB' as const, lines: [{ ...blankLine(), product: 'Tote', quantity: '2', itemThb: '50', deliveryThb: '2.5' }] }
+  const ledger = postDraft(book, draft)
+  const { ledger: restored } = readBackup(encodeBackup({ ledger, drafts: [] }))
+  const [order] = restored.orders
+  const { currency, items, shipping, subtotal, discount, total } = receiptData(order, 'May')
+  assert.deepEqual({ currency, prices: items.map(item => item.price), shipping, subtotal, discount, total },
+    { currency: 'THB', prices: [102.5], shipping: 2.5, subtotal: 102.5, discount: 12.5, total: 90 })
+  assert.equal(order.leftThb, 90)
+  assert.equal(order.leftMmk, 0)
+  const edit = makeDraft('editOrder', restored, order.id)
+  assert.equal(edit.receiptCurrency, 'THB')
+  const mmk = postDraft(restored, { ...edit, receiptCurrency: 'MMK' }).orders[0]
+  assert.equal(mmk.leftMmk, 9000)
+  assert.equal(receiptData(mmk, 'May').total, 9000)
+  const legacy = receiptData({ ...order, receiptCurrency: undefined }, 'May')
+  assert.equal(legacy.currency, 'MMK')
+  assert.equal(legacy.total, 9000)
+})
+
+test('direct THB payments and exchanges count toward profit without double counting orders', () => {
+  const book = emptyLedger()
+  const kyatOrder = { ...makeDraft('order', book), customer: 'May', payment: 'paid' as const,
+    lines: [{ ...blankLine(), product: 'Tote', itemMmk: '10000', rate: '100', buyThb: '30', deliveryThb: '0' }] }
+  let ledger = postDraft(book, kyatOrder)
+  ledger = postDraft(ledger, { ...makeDraft('exchange', ledger), remaining: '6000', received: '40' })
+  const bahtOrder = { ...makeDraft('order', ledger), customer: 'Lin', receiptCurrency: 'THB' as const,
+    payment: 'partial' as const, left: '100.25', quotedRate: '100', discountMmk: '1000',
+    lines: [{ ...blankLine(), product: 'Shirt', itemThb: '250', buyThb: '90', deliveryThb: '10' }] }
+  assert.throws(() => postDraft(ledger, { ...bahtOrder, left: '250.01' }), /cannot exceed the order total/)
+  const oldDraft = { ...bahtOrder, collectInReceiptCurrency: undefined, left: '10025' }
+  const oldDraftLedger = postDraft(ledger, oldDraft)
+  assert.equal(oldDraftLedger.orders[1].leftMmk, 10025)
+  assert.equal(dashboard(oldDraftLedger).directReceivedThb, 0)
+  ledger = postDraft(ledger, bahtOrder)
+  const restored = readBackup(encodeBackup({ ledger, drafts: [] })).ledger
+  const [mmk, thb] = restored.orders
+  const totals = dashboard(restored)
+  assert.deepEqual([thb.leftMmk, thb.leftThb, totals.suspendMmk, totals.suspendThb], [0, 100.25, 0, 100.25])
+  assert.deepEqual([totals.sellMmk, totals.directSalesThb, totals.finalMmk], [10000, 250, 6000])
+  assert.deepEqual([totals.invest.value, totals.directReceivedThb, totals.exchangedThb, totals.receivedThb, totals.profitThb],
+    [130, 149.75, 40, 189.75, 59.75])
+
+  const balance = makeDraft('balance', restored, thb.id)
+  assert.equal(balance.paymentCurrency, 'THB')
+  assert.equal(balance.previousLeft, 100.25)
+  const unpaid = dashboard(postDraft(restored, { ...balance, left: '250' }))
+  assert.deepEqual([unpaid.directReceivedThb, unpaid.finalMmk, unpaid.profitThb], [0, 6000, -90])
+  const paid = dashboard(postDraft(restored, { ...balance, left: '0' }))
+  assert.deepEqual([paid.directReceivedThb, paid.finalMmk, paid.profitThb], [250, 6000, 160])
+
+  const legacy = { ...restored, orders: [{ ...mmk, receiptCurrency: 'THB' as const }, thb] }
+  const edit = makeDraft('editOrder', legacy, mmk.id)
+  assert.equal(dashboard(postDraft(legacy, edit)).finalMmk, 6000)
+  assert.throws(() => postDraft(legacy, { ...edit, collectInReceiptCurrency: true }), /already been exchanged/)
 })
 
 test('a readable UTF-8 backup round-trips raw drafts and rejects inconsistent or unsupported records', () => {

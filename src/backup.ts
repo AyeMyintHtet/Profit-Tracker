@@ -35,6 +35,12 @@ export function validateBackup(value: unknown): Backup {
       (order.discountMmk ?? 0) > grossMmk || order.leftMmk > total) invalid()
     const rate = orderRate(order.lines.map(line => line.rate))
     if ((order.discountMmk || order.roundUpMmk) && (rate == null || order.lines.some(line => line.totalThb === null || line.thbPartial))) invalid()
+    if (order.receiptCurrency === 'THB') {
+      const quote = orderThb(order)
+      if (quote.value === null || quote.partial || (order.leftThb !== undefined &&
+        (order.leftMmk !== 0 || order.leftThb > quote.value || quote.value > Number.MAX_SAFE_INTEGER / 100))) invalid()
+    }
+    if (order.leftThb !== undefined && order.receiptCurrency !== 'THB') invalid()
     if ((order.roundUpMmk || order.lines.some(line => line.roundUpMmk)) && (orderThb(order).value ?? 0) > Number.MAX_SAFE_INTEGER / 100) invalid()
     if (order.deliveryMmk !== undefined) {
       if (order.deliveryThb && rate === undefined) invalid()

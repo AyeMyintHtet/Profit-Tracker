@@ -1,6 +1,6 @@
 import { isShortOrderId } from './model.ts'
 import type { Order } from './model.ts'
-import { itemDelivery, itemTotalWithDelivery, orderDelivery, orderMmk, orderSubtotalMmk } from './ledger.ts'
+import { itemDelivery, itemTotalWithDelivery, orderDelivery, orderMmk, orderSubtotalMmk, orderThbPricing } from './ledger.ts'
 
 export const receiptDesigns = [
   { value: 'default', label: 'Default' },
@@ -21,15 +21,21 @@ export function receiptData(order: Order, customer: string) {
     if (bytesLeft < 0) break
     filenameCustomer += character
   }
-  const shipping = orderDelivery(order).chargedMmk
-  const discount = order.discountMmk ?? 0
-  const roundUp = order.roundUpMmk ?? 0
-  const subtotal = orderSubtotalMmk(order) + shipping
-  const total = orderMmk(order)
-  const items = order.lines.map((line, index) => ({
-    line, priceMmk: itemTotalWithDelivery(line, itemDelivery(order, index)).totalMmk,
-  }))
-  return { number, filename: (filenameCustomer.trimEnd() || 'Customer') + suffix, items, shipping, subtotal, discount, roundUp, total }
+  const currency = order.receiptCurrency ?? 'MMK'
+  const thb = currency === 'THB' ? orderThbPricing(order) : null
+  if (thb && (thb.partial || thb.subtotal === null || thb.total === null)) {
+    throw new Error('Complete the THB pricing before downloading a THB receipt.')
+  }
+  const shipping = thb?.shipping ?? orderDelivery(order).chargedMmk
+  const subtotal = thb?.subtotal ?? orderSubtotalMmk(order) + shipping
+  const discount = thb?.discount ?? order.discountMmk ?? 0
+  const roundUp = thb?.roundUp ?? order.roundUpMmk ?? 0
+  const total = thb?.total ?? orderMmk(order)
+  const items = order.lines.map((line, index) => {
+    const totals = itemTotalWithDelivery(line, itemDelivery(order, index))
+    return { line, price: currency === 'THB' ? totals.totalThb : totals.totalMmk }
+  })
+  return { number, filename: (filenameCustomer.trimEnd() || 'Customer') + suffix, currency, items, shipping, subtotal, discount, roundUp, total }
 }
 
 export function receiptScale(width: number, height: number) {

@@ -82,9 +82,10 @@ export function Overview() {
     <section className="metrics" aria-label="Lifetime balances">
       <InvestMetric totals={totals} />
       <Metric title="Sell" icon={ShoppingBag} tone="sell" to="/orders" unit="MMK" value={totals.sellMmk}
-        other={'THB ' + amount(totals.sellThb)} partial={totals.sellPartial} />
+        other={'THB ' + amount(totals.directSalesThb ?? totals.sellThb)} partial={totals.directSalesThb === null && totals.sellPartial} />
       <Metric title="General Cost" icon={ReceiptText} tone="cost" to="/expenses" unit="THB" value={totals.generalThb} other="MMK —" />
-      <Metric title="Suspend" icon={Clock3} tone="suspend" to="/orders?status=unpaid" unit="MMK" value={totals.suspendMmk} other="THB —" />
+      <Metric title="Suspend" icon={Clock3} tone="suspend" to="/orders?status=unpaid" unit="MMK" value={totals.suspendMmk}
+        other={'THB ' + amount(totals.directSalesThb === null ? null : totals.suspendThb)} />
       <Link to="/exchanges" className="cash-card">
         <div className="cash-art" aria-hidden="true"><i /><i /><i /><i /></div>
         <div className="cash-content">
@@ -92,6 +93,9 @@ export function Overview() {
           <p className="cash-value">{amount(totals.profitThb)} <span>THB</span></p>
           <p className="cash-caption">{totals.profitThb === null ? 'Investment costs are incomplete' :
             `${money(totals.receivedThb, 'THB')} received − ${money(totals.invest.value, 'THB')} invested`}</p>
+          {totals.directReceivedThb > 0 && totals.exchangedThb > 0 && <p className="cash-caption">
+            {money(totals.directReceivedThb, 'THB')} from orders · {money(totals.exchangedThb, 'THB')} from exchanges
+          </p>}
           <div className="cash-balance"><span>Available to exchange</span><strong>{money(totals.finalMmk, 'MMK')}</strong></div>
         </div>
       </Link>

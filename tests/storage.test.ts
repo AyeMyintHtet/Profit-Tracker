@@ -4,7 +4,7 @@ import { beforeEach, test } from 'node:test'
 import { encodeBackup, readBackup } from '../src/backup.ts'
 import { blankLine, emptyLedger } from '../src/model.ts'
 import { dashboard, makeDraft, onHand, postDraft } from '../src/ledger.ts'
-import { autosaveDraft, confirmDraft, deleteExpense, deleteStock, discardDraft, importBackup, readRecords, saveDraft, startDraft, waitForDraftSaves } from '../src/storage.ts'
+import { autosaveDraft, confirmDraft, deleteExchange, deleteExpense, deleteStock, discardDraft, importBackup, readRecords, saveDraft, startDraft, waitForDraftSaves } from '../src/storage.ts'
 
 beforeEach(async () => {
   await importBackup(readBackup(encodeBackup({ ledger: emptyLedger(), drafts: [] })))
@@ -288,6 +288,32 @@ test('deleting an expense protects pending edits and recalculates lifetime costs
   assert.deepEqual(saved.ledger.expenses, [transport])
   assert.equal(dashboard(saved.ledger).generalThb, 5)
   assert.equal(dashboard(saved.ledger).profitThb, -5)
+})
+
+test('deleting an exchange returns its MMK to the available pool and removes its THB proceeds', async () => {
+  const empty = emptyLedger()
+  let ledger = postDraft(empty, { ...makeDraft('order', empty), customer: 'May', payment: 'paid',
+    lines: [{ ...blankLine(), product: 'Bag', itemMmk: '10000', rate: '100', buyThb: '10' }] })
+  ledger = postDraft(ledger, { ...makeDraft('order', ledger), customer: 'Lin', payment: 'paid', receiptCurrency: 'THB',
+    lines: [{ ...blankLine(), product: 'Scarf', itemThb: '60', rate: '100', buyThb: '25' }] })
+  ledger = postDraft(ledger, { ...makeDraft('exchange', ledger), remaining: '6000', received: '40' })
+  ledger = postDraft(ledger, { ...makeDraft('exchange', ledger), remaining: '4000', received: '20' })
+  const [original, other] = ledger.exchanges
+  await importBackup(readBackup(encodeBackup({ ledger, drafts: [] })))
+
+  const edit = await startDraft('editExchange', original.id)
+  await assert.rejects(deleteExchange(original), /A saved draft edits this exchange/)
+  await discardDraft(edit.id, edit.revision)
+  await assert.rejects(deleteExchange({ ...original, thb: 41 }), /exchange changed/)
+  const pendingExchange = await startDraft('exchange')
+  await deleteExchange(original)
+  await assert.rejects(confirmDraft(pendingExchange.id, pendingExchange.revision, () => true), /Final MMK has changed/)
+
+  const saved = readBackup(encodeBackup(await readRecords()))
+  assert.deepEqual(saved.ledger.exchanges, [other])
+  const totals = dashboard(saved.ledger)
+  assert.deepEqual([totals.finalMmk, totals.exchangedThb, totals.directReceivedThb, totals.invest.value, totals.profitThb],
+    [8000, 20, 60, 35, 45])
 })
 
 test('invalid and interrupted imports preserve the complete previous ledger and drafts', async () => {

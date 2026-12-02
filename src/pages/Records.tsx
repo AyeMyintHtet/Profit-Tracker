@@ -2,10 +2,10 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeftRight, Box, Boxes, CircleDollarSign, ClipboardList, FileSearch, PackageOpen, Pencil, ReceiptText, ShoppingBag, Trash2 } from 'lucide-react'
 import { errorMessage, useTracker } from '../session'
-import { deleteExpense, deleteStock } from '../storage'
-import type { Expense, Stock } from '../model'
-import { dashboard, itemDelivery, itemTotalWithDelivery, onHand, orderMmk, orderProfitThb, orderRate, orderThb, stockValue } from '../ledger'
-import { amount, formatUnitQuote, money } from '../money'
+import { deleteExchange, deleteExpense, deleteStock } from '../storage'
+import type { Exchange, Expense, Stock } from '../model'
+import { dashboard, itemDelivery, itemTotalWithDelivery, onHand, orderPayment, orderProfitThb, orderRate, orderThbPricing, stockValue } from '../ledger'
+import { amount, formatUnitQuote, money, sum } from '../money'
 import { BackPageTitle, Create, customerName, DraftList, Empty, Field, orderNumber, PageTitle, Payment, shortDate } from '../components'
 import { OrderPages } from '../OrderPages'
 import { ReceiptDownload } from '../ReceiptDownload'
@@ -17,7 +17,7 @@ export function Orders() {
   const status = params.get('status') ?? 'all'
   const query = search.trim().toLocaleLowerCase()
   const orders = ledger.orders.filter(order =>
-    (status === 'unpaid' ? order.leftMmk > 0 : status === 'paid' ? order.leftMmk === 0 : true) &&
+    (status === 'unpaid' ? (order.leftThb ?? order.leftMmk) > 0 : status === 'paid' ? (order.leftThb ?? order.leftMmk) === 0 : true) &&
     [customerName(ledger, order), orderNumber(order), ...order.lines.map(line => line.product + ' ' + line.variant)]
       .some(value => value.toLocaleLowerCase().includes(query))).reverse().sort((a, b) => b.date.localeCompare(a.date))
   return <><PageTitle title="Orders" detail={ledger.orders.length + ' confirmed orders'} action={<Create kind="order" />} />
@@ -37,8 +37,9 @@ export function OrderDetail() {
   const { data: { ledger, drafts } } = useTracker()
   const order = ledger.orders.find(o => o.id === id)
   if (!order) return <Missing />
-  const total = orderMmk(order)
-  const { value: totalThb, partial: partialThb } = orderThb(order)
+  const { total, left, currency } = orderPayment(order)
+  const quoteThb = orderThbPricing(order)
+  const discount = currency === 'THB' ? quoteThb.discount : order.discountMmk ?? 0
   const rate = orderRate(order.lines.map(line => line.rate))
   const profit = orderProfitThb(ledger, order)
   return <div className="detail-page">
@@ -47,13 +48,13 @@ export function OrderDetail() {
         <Create kind="editOrder" target={order.id} icon={Pencil} />
         <ReceiptDownload key={order.id} order={order} customer={customerName(ledger, order)} /></div>} />
     <DraftList drafts={drafts.filter(d => d.kind === 'balance' && d.orderId === order.id)} />
-    <section className="panel form-section"><div className="section-head bare"><h2><CircleDollarSign size={19} />Payment</h2><Payment left={order.leftMmk} /></div>
-      <dl className="facts">{!!order.discountMmk && <div><dt>Discount</dt><dd>−{money(order.discountMmk, 'MMK')}</dd></div>}
-        <div><dt>Order total</dt><dd>{money(total, 'MMK')}
-        {totalThb !== null && <div className="muted">{money(totalThb, 'THB')}{partialThb && ' · Partial'}</div>}</dd></div>
+    <section className="panel form-section"><div className="section-head bare"><h2><CircleDollarSign size={19} />Payment</h2><Payment left={left} currency={currency} /></div>
+      <dl className="facts">{discount > 0 && <div><dt>Discount</dt><dd>−{money(discount, currency)}</dd></div>}
+        <div><dt>Order total</dt><dd>{money(total, currency)}
+        {currency === 'MMK' && quoteThb.total !== null && <div className="muted">{money(quoteThb.total, 'THB')}{quoteThb.partial && ' · Partial'}</div>}</dd></div>
         {rate !== undefined && <div><dt>Quoted exchange rate</dt><dd>{rate} MMK/THB</dd></div>}
-        <div><dt>Collected</dt><dd>{money(total - order.leftMmk, 'MMK')}</dd></div>
-        <div><dt>Left to get</dt><dd>{money(order.leftMmk, 'MMK')}</dd></div></dl>
+        <div><dt>Collected</dt><dd>{money(sum([total, -left]), currency)}</dd></div>
+        <div><dt>Left to get</dt><dd>{money(left, currency)}</dd></div></dl>
     </section>
     <div className={'subtotal line-profit' + (profit !== null && profit < 0 ? ' line-profit-alert' : '')}>
       <span>Order profit</span><strong>{money(profit, 'THB')}</strong>
@@ -63,7 +64,7 @@ export function OrderDetail() {
         const delivery = itemDelivery(order, index)
         const total = itemTotalWithDelivery(line, delivery)
         return <article className="item-detail" key={line.id}>
-          <div className="spread"><h3>{line.product}</h3><strong>{money(total.totalMmk, 'MMK')}</strong></div>
+          <div className="spread"><h3>{line.product}</h3><strong>{money(currency === 'THB' ? total.totalThb : total.totalMmk, currency)}</strong></div>
           <p className="muted">{[line.variant, 'Qty ' + line.quantity].filter(Boolean).join(' · ')}</p>
           {line.description && <p className="description">{line.description}</p>}
           <dl className="facts compact"><div><dt>Item / unit</dt><dd>{formatUnitQuote(line.itemThb, line.itemMmk, line.rate)}</dd></div>
@@ -176,12 +177,13 @@ export function StockDetail() {
 
 export function Transactions({ kind }: { kind: 'expense' | 'exchange' }) {
   const { data: { ledger, drafts }, refresh } = useTracker()
-  const [deleteTarget, setDeleteTarget] = useState<Expense | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<((Expense | Exchange) & { label: string; value: string }) | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const deleting = useRef(false)
   const totals = dashboard(ledger)
   const expense = kind === 'expense'
+  const deleteLabel = expense ? 'Delete expense' : 'Delete exchange'
   const editKind = expense ? 'editExpense' : 'editExchange'
   const rows = expense ? ledger.expenses.map(row => ({ ...row, label: row.description, value: money(row.thb, 'THB') })) :
     ledger.exchanges.map(row => ({ ...row, label: money(row.mmk, 'MMK') + ' exchanged', value: money(row.thb, 'THB') + ' received' }))
@@ -193,7 +195,8 @@ export function Transactions({ kind }: { kind: 'expense' | 'exchange' }) {
     setBusy(true)
     setError('')
     try {
-      await deleteExpense(deleteTarget)
+      if ('description' in deleteTarget) await deleteExpense(deleteTarget)
+      else await deleteExchange(deleteTarget)
       setDeleteTarget(null)
       await refresh()
     } catch (issue) { setError(errorMessage(issue)) }
@@ -204,22 +207,22 @@ export function Transactions({ kind }: { kind: 'expense' | 'exchange' }) {
     detail={expense ? 'Lifetime expenses · ' + money(totals.generalThb, 'THB') : 'Available to exchange · ' + money(totals.finalMmk, 'MMK')}
     action={<Create kind={kind} />} />
     <DraftList drafts={drafts.filter(d => d.kind === kind || d.kind === editKind)} />
-    {expense && error && !deleteTarget && <p className="form-error" role="alert">{error}</p>}
+    {error && !deleteTarget && <p className="form-error" role="alert">{error}</p>}
     <section className="panel"><div className="section-head"><h2><Icon size={19} />{expense ? 'Expenses' : 'Exchange history'}</h2>
-      {!expense && <span className="quantity">{amount(totals.receivedThb)} THB received</span>}</div>
+      {!expense && <span className="quantity">{amount(totals.exchangedThb)} THB received</span>}</div>
       {rows.reverse().sort((a, b) => b.date.localeCompare(a.date)).map(row => <div key={row.id} className="list-row">
         <span className="row-title"><strong>{row.label}</strong><small>{shortDate(row.date)}</small></span><b>{row.value}</b>
         <div className="button-row">
           <Create kind={editKind} target={row.id} icon={Pencil} iconOnly />
-          {'description' in row && <button type="button" className="icon-button" aria-label={`Delete expense ${row.description}`}
-            aria-haspopup="dialog" onClick={() => { setError(''); setDeleteTarget(row) }}><Trash2 size={18} aria-hidden="true" /></button>}
+          <button type="button" className="icon-button" aria-label={`${deleteLabel} ${row.label}`}
+            aria-haspopup="dialog" onClick={() => { setError(''); setDeleteTarget(row) }}><Trash2 size={18} aria-hidden="true" /></button>
         </div>
       </div>)}
       {!rows.length && <Empty icon={Icon} title={expense ? 'No expenses yet' : 'No exchanges yet'} />}</section>
-    {expense && <DeleteRecordDialog open={!!deleteTarget} title="Delete expense?"
-      description={deleteTarget ? `${deleteTarget.description} · ${money(deleteTarget.thb, 'THB')} · ${shortDate(deleteTarget.date)}` : ''}
-      label="Delete expense" busy={busy} error={error} cancel={() => { if (!deleting.current) setDeleteTarget(null) }}
-      confirm={() => void confirmDelete()} />}
+    <DeleteRecordDialog open={!!deleteTarget} title={`${deleteLabel}?`}
+      description={deleteTarget ? `${deleteTarget.label} · ${deleteTarget.value} · ${shortDate(deleteTarget.date)}` : ''}
+      label={deleteLabel} busy={busy} error={error} cancel={() => { if (!deleting.current) setDeleteTarget(null) }}
+      confirm={() => void confirmDelete()} />
   </div>
 }
 export function Missing() {
