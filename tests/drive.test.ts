@@ -1,7 +1,12 @@
 import 'fake-indexeddb/auto'
 import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { openDB } from 'idb'
+import ts from 'typescript'
 import { connectDrive, driveAuthorizationCallback, driveSession as sessionEndpoint } from '../server/google-drive.ts'
 import { driveCallback, driveOrigin, driveScope } from '../src/drive-config.ts'
 import { forgetDriveSession } from '../src/drive-client.ts'
@@ -10,6 +15,29 @@ import { syncDrive } from '../src/drive-sync.ts'
 import { emptyLedger } from '../src/model.ts'
 import { makeDraft, postDraft } from '../src/ledger.ts'
 import { confirmDraft, readDriveState, readRecords, saveDraft, startDraft, updateDriveState } from '../src/storage.ts'
+
+test('the emitted JavaScript for all three Vercel OAuth routes loads in Node', async context => {
+  const output = await mkdtemp(join(tmpdir(), 'profit-tracker-oauth-'))
+  context.after(() => rm(output, { recursive: true, force: true }))
+  await writeFile(join(output, 'package.json'), JSON.stringify({ type: 'module' }))
+
+  const root = fileURLToPath(new URL('../', import.meta.url))
+  const configuration = ts.readConfigFile(join(root, 'tsconfig.json'), ts.sys.readFile)
+  assert.equal(configuration.error, undefined)
+  const { options, errors } = ts.convertCompilerOptionsFromJson(configuration.config.compilerOptions, root)
+  assert.deepEqual(errors, [])
+  const routes = ['connect', 'callback', 'session'].map(route => 'api/google-drive/' + route)
+  const program = ts.createProgram(routes.map(route => join(root, route + '.ts')), {
+    ...options, noEmit: false, noEmitOnError: true, rootDir: root, outDir: output,
+  })
+  const { emitSkipped, diagnostics } = program.emit()
+  assert.equal(emitSkipped, false, diagnostics.map(issue => ts.flattenDiagnosticMessageText(issue.messageText, '\n')).join('\n'))
+
+  for (const route of routes) {
+    const handler = await import(pathToFileURL(join(output, route + '.js')).href)
+    assert.equal(typeof handler.default.fetch, 'function')
+  }
+})
 
 test('OAuth checks callback state, encrypts the refresh token and protects the session endpoint', async context => {
   const { mock } = context
