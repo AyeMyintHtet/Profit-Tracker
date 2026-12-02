@@ -57,7 +57,7 @@ test('an exchange draft requires review if the collected pool changes before con
   order.customer = 'May'
   order.payment = 'partial'
   order.left = '10000'
-  Object.assign(order.lines[0], { product: 'Scarf', itemMmk: '20000', rate: '100' })
+  order.lines.push({ ...blankLine(), product: 'Scarf', itemMmk: '20000', rate: '100' })
   const first = postDraft(emptyLedger(), order)
   const exchange = { ...makeDraft('exchange', first), remaining: '0', received: '75' }
   const collected = postDraft(first, { ...makeDraft('balance', first, first.orders[0].id), left: '0' })
@@ -82,7 +82,7 @@ test('preserves individual quotes, reuses a customer, and counts direct purchase
   assert.equal(dashboard(posted).unsold.value, 0)
   const next = makeDraft('order', posted)
   next.customer = 'may aye'
-  Object.assign(next.lines[0], { product: 'Bag', itemMmk: '3000', rate: '100', buyThb: '4', actualCargoThb: '0' })
+  next.lines.push({ ...blankLine(), product: 'Bag', itemMmk: '3000', rate: '100', buyThb: '4', actualCargoThb: '0' })
   const updated = postDraft(posted, next)
   assert.equal(updated.customers.length, 1)
   assert.equal(updated.orders[0].customerId, updated.orders[1].customerId)
@@ -129,9 +129,8 @@ test('rounds converted MMK once per extended line and keeps unknown currency dis
 
 test('order pricing requires THB amounts or a rate and lets existing partial orders be fixed', () => {
   const book = emptyLedger()
-  const order = { ...makeDraft('order', book), customer: 'May' }
-  const [line] = order.lines
-  Object.assign(line, { product: 'Bag', itemMmk: '3000', cargoMmk: '500' })
+  const line = { ...blankLine(), product: 'Bag', itemMmk: '3000', cargoMmk: '500' }
+  const order = { ...makeDraft('order', book), customer: 'May', lines: [line] }
   assert.throws(() => postDraft(book, order), error => error instanceof InputIssue && error.field === 'quotedRate')
   line.itemThb = '30'
   assert.throws(() => postDraft(book, order), error => error instanceof InputIssue && error.field === 'quotedRate')
@@ -171,7 +170,7 @@ test('line profit includes cargo and quantity and uses THB costs and the quoted 
 test('each item charges its own delivery once across all units at the quoted order rate', () => {
   const book = emptyLedger()
   const draft = { ...makeDraft('order', book), customer: 'May', quotedRate: '100' }
-  Object.assign(draft.lines[0], { product: 'Bag', quantity: '2', itemThb: '50', buyThb: '30', deliveryThb: '6.25' })
+  draft.lines.push({ ...blankLine(), product: 'Bag', quantity: '2', itemThb: '50', buyThb: '30', deliveryThb: '6.25' })
   draft.lines.push({ ...blankLine(), product: 'Scarf', itemMmk: '30000', buyThb: '200', deliveryThb: '3.75' })
   const posted = postDraft(book, draft)
   const [order] = posted.orders
@@ -220,7 +219,7 @@ test('order discounts reduce payment, sales and profit and appear separately on 
   const book = emptyLedger()
   const draft = { ...makeDraft('order', book), customer: 'May', quotedRate: '100',
     discountMmk: '1500', payment: 'partial' as const, left: '2000' }
-  Object.assign(draft.lines[0], { product: 'Bag', quantity: '2', itemThb: '50', buyThb: '30', deliveryThb: '10' })
+  draft.lines.push({ ...blankLine(), product: 'Bag', quantity: '2', itemThb: '50', buyThb: '30', deliveryThb: '10' })
   const saved = postDraft(book, draft)
   const [order] = saved.orders
   assert.equal(order.lines[0].totalMmk, 10000)
@@ -259,7 +258,7 @@ test('order discounts reduce payment, sales and profit and appear separately on 
 test('each item round-up applies once across its units and follows the item through receipts, edits and restore', () => {
   const book = emptyLedger()
   const draft = { ...makeDraft('order', book), customer: 'May', quotedRate: '100' }
-  Object.assign(draft.lines[0], { product: 'Bag', quantity: '3', itemMmk: '12961', buyThb: '60', deliveryThb: '1', roundUpMmk: '17' })
+  draft.lines.push({ ...blankLine(), product: 'Bag', quantity: '3', itemMmk: '12961', buyThb: '60', deliveryThb: '1', roundUpMmk: '17' })
   draft.lines.push({ ...blankLine(), product: 'Scarf', quantity: '2', itemMmk: '1499', buyThb: '5', deliveryThb: '0', roundUpMmk: '2' })
   const posted = postDraft(book, draft)
   const [order] = posted.orders
@@ -360,7 +359,7 @@ test('stock costs can be filled after shipment and quantity is checked across al
 
 test('order edits protect exchanged money and detect stale purchase costs', () => {
   const draft = { ...makeDraft('order', emptyLedger()), customer: 'May', payment: 'paid' as const }
-  Object.assign(draft.lines[0], { product: 'Hat', quantity: '2', itemMmk: '500', rate: '100', buyThb: '3', actualCargoThb: '0' })
+  draft.lines.push({ ...blankLine(), product: 'Hat', quantity: '2', itemMmk: '500', rate: '100', buyThb: '3', actualCargoThb: '0' })
   const book = postDraft(emptyLedger(), draft)
   const edit = makeDraft('editOrder', book, book.orders[0].id)
   Object.assign(edit.lines[0], { quantity: '1', product: 'Cap', buyThb: '4' })

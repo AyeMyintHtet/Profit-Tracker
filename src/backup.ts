@@ -23,7 +23,9 @@ export function validateBackup(value: unknown): Backup {
   const customers = new Set(ledger.customers.map(person => person.id))
   const stock = new Set(ledger.stock.map(item => item.id))
   const orders = new Map(ledger.orders.map(order => [order.id, order]))
-  const posted = new Set([...stock, ...orders.keys(), ...ledger.expenses.map(x => x.id), ...ledger.exchanges.map(x => x.id)])
+  const exchanges = new Set(ledger.exchanges.map(exchange => exchange.id))
+  const expenses = new Set(ledger.expenses.map(expense => expense.id))
+  const posted = new Set([...stock, ...orders.keys(), ...expenses, ...exchanges])
   const invalid = () => { throw new Error('The backup contains inconsistent stock, prices or balances.') }
   for (const order of ledger.orders) {
     unique(order.lines.map(line => line.id))
@@ -56,7 +58,9 @@ export function validateBackup(value: unknown): Backup {
       if (draft.lines.some(line => line.stockId ? !stock.has(line.stockId) : stock.has(line.id) && !direct?.has(line.id))) invalid()
     }
     if (draft.kind === 'balance' && !orders.has(draft.orderId)) invalid()
-    if (draft.kind === 'costs' && !stock.has(draft.stockId)) invalid()
+    if ((draft.kind === 'costs' || draft.kind === 'editStock') && !stock.has(draft.stockId)) invalid()
+    if (draft.kind === 'editExchange' && !exchanges.has(draft.exchangeId)) invalid()
+    if (draft.kind === 'editExpense' && !expenses.has(draft.expenseId)) invalid()
   }
   if ([...onHand(ledger).values()].some(qty => qty < 0)) invalid()
   const totals = dashboard(ledger)

@@ -1,24 +1,23 @@
 import { useContext, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, ReactNode } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeftRight, Box, Check, ChevronDown, ChevronUp, CircleDollarSign, ClipboardList, CloudOff, FilePenLine, Package, Plus, ReceiptText, Trash2, UserRound, Wallet } from 'lucide-react'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { ArrowLeftRight, Box, Check, ChevronDown, ChevronUp, CircleDollarSign, ClipboardList, CloudOff, Package, Pencil, Plus, ReceiptText, Trash2, UserRound, Wallet, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { blankLine } from '../model'
 import type { Draft, DraftLine, DraftOf, Ledger, Order, Stock } from '../model'
 import { dashboard, draftDeliveryPricing, draftOrderPricing, draftOrderRate, itemTotalWithDelivery, onHand, orderEditContext, orderMmk, pricedDraftLines, summarizeDelivery, withItemCharges } from '../ledger'
 import { draftLineProfit, draftLineTotals, InputIssue, money, orderProfitAfterDelivery, readNumber, sum } from '../money'
-import { confirmDraft, discardDraft, saveDraft } from '../storage'
+import { autosaveDraft, confirmDraft, discardDraft, saveDraft } from '../storage'
 import { errorMessage, useOnline, useTracker } from '../session'
-import { Back, customerName, Field, IssueContext, kindLabels, orderNumber, PageTitle, QuantityField } from '../components'
+import { BackPageTitle, customerName, Field, IssueContext, kindLabels, orderNumber, QuantityField, shortDate } from '../components'
 import { Missing } from './Records'
 import { useKeyboardInset } from '../device'
 
-function Section({ title, collapsedTitle = title, icon: Icon, children, action, matchesField }: {
-  title: string; collapsedTitle?: string; icon: LucideIcon; children: ReactNode; action?: ReactNode; matchesField?: (field: string) => boolean
+function Section({ title, icon: Icon, children, matchesField }: {
+  title: string; icon: LucideIcon; children: ReactNode; matchesField?: (field: string) => boolean
 }) {
   const id = useId()
   const [expanded, setExpanded] = useState(true)
-  const heading = expanded ? title : collapsedTitle
   const issue = useContext(IssueContext)
   const hasIssue = !!issue && !!matchesField?.(issue.field)
   useLayoutEffect(() => {
@@ -26,12 +25,11 @@ function Section({ title, collapsedTitle = title, icon: Icon, children, action, 
   }, [hasIssue])
 
   return <section className="panel form-section">
-    <div className="section-head bare"><h2><Icon size={19} />{heading}</h2>
-      {matchesField ? <div className="button-row">{action}
-        <button type="button" className="icon-button" aria-label={`${expanded ? 'Collapse' : 'Expand'} ${heading}`}
+    <div className="section-head bare"><h2><Icon size={19} />{title}</h2>
+      {matchesField && <button type="button" className="icon-button" aria-label={`${expanded ? 'Collapse' : 'Expand'} ${title}`}
           aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(!expanded)}>
           {expanded ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
-        </button></div> : action}
+        </button>}
     </div>
     {matchesField ? <div id={id} className="section-fields" hidden={!expanded}>{children}</div> : children}
   </section>
@@ -45,7 +43,8 @@ function ProductFields({ values, change, prefix = '', includeQuantity = true }: 
 }) {
   return <><div className="fields two"><Field name={prefix + 'product'} label="Product name" value={values.product} required onChange={product => change({ product })} />
     <Field name={prefix + 'variant'} label="Variant or color" value={values.variant} onChange={variant => change({ variant })} placeholder="Optional" /></div>
-    <Field name={prefix + 'description'} label="Description" value={values.description} onChange={description => change({ description })} multiline placeholder="Optional" />
+    <Field name={prefix + 'description'} label="Description" value={values.description.replace(/[\r\n]+/g, ' ')}
+      onChange={description => change({ description })} placeholder="Optional" />
     {includeQuantity && <QuantityField name={prefix + 'quantity'} value={values.quantity} onChange={quantity => change({ quantity })} />}
     <BuyPriceField name={prefix + 'buyThb'} value={values.buyThb} onChange={buyThb => change({ buyThb })} /></>
 }
@@ -57,32 +56,75 @@ function QuoteSubtotal({ label, totals }: { label: string; totals: ReturnType<ty
     <strong>{money(totals?.totalThb ?? null, 'THB')}{totals?.thbPartial && ' (partial)'} / {money(totals?.totalMmk ?? null, 'MMK')}</strong>
   </div>
 }
-function LineEditor({ line, index, stock, available, quantity, totals, profit, delivery, change, remove }: {
+function PopupItemSource({ name, value, options, selected, change }: {
+  name: string; value: string; options: { item: Stock; available: number }[]; selected: Stock | undefined
+  change: (stockId: string) => void
+}) {
+  const id = useId()
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [expanded, setExpanded] = useState(false)
+
+  function close() {
+    setExpanded(false)
+    trigger.current?.focus()
+  }
+  function choose(stockId: string) {
+    if (stockId !== value) change(stockId)
+    close()
+  }
+
+  return <div className="field" onKeyDown={event => {
+    if (!expanded || event.key !== 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
+    close()
+  }}>
+    <label id={id + '-label'} htmlFor={id}>Item source</label>
+    <button ref={trigger} id={id} name={name} type="button" className="item-source-trigger"
+      aria-labelledby={`${id}-label ${id}-value`} aria-expanded={expanded} aria-controls={id + '-options'}
+      onClick={() => setExpanded(!expanded)}>
+      <span id={id + '-value'}>{selected ? 'From stock' : value ? 'Stock item unavailable' : 'Buy for this order'}</span>
+      {expanded ? <ChevronUp size={18} aria-hidden="true" /> : <ChevronDown size={18} aria-hidden="true" />}
+    </button>
+    <div id={id + '-options'} className="item-source-options" hidden={!expanded}>
+      <button type="button" aria-pressed={!value} onClick={() => choose('')}>Buy for this order{!value && <Check size={18} aria-hidden="true" />}</button>
+      <div className="item-source-group">From stock</div>
+      {options.map(({ item, available }) => <button type="button" className="item-source-stock" key={item.id} aria-pressed={value === item.id} onClick={() => choose(item.id)}>
+        <span><strong>{[item.product, item.variant].filter(Boolean).join(' · ')}</strong>
+          <small>{shortDate(item.date)} · {available} available</small></span>
+        <span className="item-source-price">
+          <span><strong>{item.buyThb === null ? 'Pending' : money(item.buyThb, 'THB')}</strong><small>Buy price / unit</small></span>
+          {value === item.id && <Check size={18} aria-hidden="true" />}
+        </span>
+      </button>)}
+      {!options.length && <p className="item-source-group">No items available</p>}
+    </div>
+  </div>
+}
+function LineEditor({ line, index, stock, available, quantity, totals, profit, delivery, change }: {
   line: DraftLine; index: number; stock: Stock[]; available: (stockId: string) => number; quantity: number | null;
   totals: ReturnType<typeof preview>; profit: ReturnType<typeof draftLineProfit>;
   delivery: ReturnType<typeof draftDeliveryPricing>;
-  change: (patch: Partial<DraftLine>) => void; remove?: () => void
+  change: (patch: Partial<DraftLine>) => void
 }) {
-  const id = useId()
   const prefix = line.id + '.'
   const selected = stock.find(item => item.id === line.stockId)
   const itemTitle = 'Item ' + (index + 1)
-  const { product, variant } = selected ?? line
-  const collapsedTitle = [product.trim() || itemTitle, variant.trim()].filter(Boolean).join(' · ')
   const stockOptions = stock.map(item => ({ item, available: available(item.id) }))
     .filter(option => option.available > 0 || option.item.id === line.stockId)
   const stockLimit = selected ? available(selected.id) : undefined
-  return <Section title={itemTitle} collapsedTitle={collapsedTitle} icon={Package} matchesField={field => field.startsWith(prefix)}
-    action={remove && <button type="button" className="icon-button" aria-label={'Remove item ' + (index + 1)} onClick={remove}><Trash2 size={18} /></button>}>
-    <div className="field"><label htmlFor={id}>Item source</label><select id={id} name={prefix + 'stockId'} value={line.stockId}
-      onChange={e => change({ stockId: e.target.value })}><option value="">Buy for this order</option>
-      <optgroup label="From stock">{stockOptions.map(({ item, available }) =>
-        <option value={item.id} key={item.id}>{[item.product, item.variant, item.date].filter(Boolean).join(' · ')} ({available} available)</option>)}</optgroup>
-    </select></div>
+  return <div className="section-fields">
+    <PopupItemSource name={prefix + 'stockId'} value={line.stockId} options={stockOptions} selected={selected}
+      change={stockId => change({ stockId })} />
     <QuantityField name={prefix + 'quantity'} value={line.quantity} onChange={quantity => change({ quantity })}
       max={stockLimit} itemLabel={'item ' + (index + 1)} />
-    {selected ? <div className="stock-source"><Box size={18} /><div><b>{selected.product}</b>
-      <small>{[selected.variant, selected.description].filter(Boolean).join(' · ')}</small></div></div> :
+    {selected ? <div className="stock-source">
+      <Box size={18} aria-hidden="true" />
+      <div className="stock-source-details"><b>{selected.product}</b>
+        <small>{[selected.variant, selected.description].filter(Boolean).join(' · ')}</small></div>
+      <div className="stock-source-price"><small>Buy price / unit</small>
+        <strong>{selected.buyThb === null ? 'Pending' : money(selected.buyThb, 'THB')}</strong></div>
+    </div> :
       <ProductFields prefix={prefix} values={line} change={change} includeQuantity={false} />}
     <div className="subheading"><h3>Customer price per unit</h3><p>Use THB or MMK. Clear the amount to switch currencies.</p></div>
     <div className="fields two"><Field name={prefix + 'itemThb'} label="Item price" numeric="thb" unit="THB" value={line.itemThb}
@@ -104,16 +146,45 @@ function LineEditor({ line, index, stock, available, quantity, totals, profit, d
         <span>Profit before delivery</span><strong>{profit.error ?? money(profit.value, 'THB')}</strong>
       </div>
     </div>
-  </Section>
+  </div>
 }
-function OrderFields({ draft: saved, book, original, update }: {
-  draft: DraftOf<'order' | 'editOrder'>; book: Ledger; original?: Order; update: (draft: Draft) => void
+function OrderFields({ draft: saved, book, original, update, error }: {
+  draft: DraftOf<'order' | 'editOrder'>; book: Ledger; original?: Order; update: (draft: Draft) => void; error: string
 }) {
   const listId = useId()
+  const popupTitle = useId()
+  const popup = useRef<HTMLDialogElement>(null)
+  const deleteTitle = useId()
+  const deleteDescription = useId()
+  const deletePopup = useRef<HTMLDialogElement>(null)
+  const addItemButton = useRef<HTMLButtonElement>(null)
+  const issue = useContext(IssueContext)
+  const [editingLine, setEditingLine] = useState<DraftLine | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null)
+  useLayoutEffect(() => {
+    if (!issue) return
+    const invalidLine = saved.lines.find(line => issue.field.startsWith(line.id + '.'))
+    if (invalidLine) setEditingLine(invalidLine)
+  }, [issue, saved.lines])
+
+  useLayoutEffect(() => {
+    const dialog = popup.current
+    if (editingLine && dialog && !dialog.open) dialog.showModal()
+    if (!editingLine && dialog?.open) dialog.close()
+  }, [editingLine])
+
+  useLayoutEffect(() => {
+    const dialog = deletePopup.current
+    if (deleteTarget && dialog && !dialog.open) dialog.showModal()
+  }, [deleteTarget])
+
   const draft = withItemCharges(saved, original)
   const units = onHand(book)
   const rate = draftOrderRate(draft)
   const lines = pricedDraftLines(draft)
+  const editingIndex = editingLine ? lines.findIndex(line => line.id === editingLine.id) : -1
+  const popupIndex = editingIndex === -1 ? lines.length : editingIndex
+  const popupLine = editingLine && (lines[editingIndex] ?? { ...editingLine, rate: rate ?? editingLine.rate })
   const quantities = draft.lines.map(line => {
     try { return readNumber(line.quantity, 'quantity', line.id + '.quantity', true) } catch { return null }
   })
@@ -131,10 +202,31 @@ function OrderFields({ draft: saved, book, original, update }: {
   const stockById = new Map(book.stock.map(item => [item.id, item]))
   const profits = lines.map(line => draftLineProfit(line, stockById.get(line.stockId)))
   const delivery = summarizeDelivery(deliveries)
-  const grossMmk = mmk.length === totals.length ? sum(mmk) : null
-  const grossThb = thb.length === totals.length ? sum(thb) : null
+  const grossMmk = totals.length > 0 && mmk.length === totals.length ? sum(mmk) : null
+  const grossThb = totals.length > 0 && thb.length === totals.length ? sum(thb) : null
   const pricing = draftOrderPricing(draft, grossMmk, grossThb)
-  const orderProfit = orderProfitAfterDelivery(profits.map(profit => profit.value), delivery.pending ? null : delivery.costThb, delivery.chargedThb, pricing.changeThb)
+  const orderProfit = lines.length ? orderProfitAfterDelivery(profits.map(profit => profit.value),
+    delivery.pending ? null : delivery.costThb, delivery.chargedThb, pricing.changeThb) : null
+
+  function changeLine(line: DraftLine, patch: Partial<DraftLine>) {
+    if (editingIndex === -1) {
+      update({ ...draft, lines: [...draft.lines, { ...line, ...patch }] })
+    } else {
+      update({ ...draft, lines: draft.lines.map(item => item.id === line.id ? { ...item, ...patch } : item) })
+    }
+  }
+
+  function closeDelete() {
+    deletePopup.current?.close()
+    setDeleteTarget(null)
+  }
+  function deleteLine() {
+    if (!deleteTarget) return
+    closeDelete()
+    update({ ...draft, lines: draft.lines.filter(line => line.id !== deleteTarget.id) })
+    addItemButton.current?.focus()
+  }
+
   return <><Section title="Customer" icon={UserRound} matchesField={field => field === 'customer' || field === 'date' || field === 'quotedRate'}>
     <Field name="customer" label="Customer name" required value={draft.customer} list={listId} onChange={customer => update({ ...draft, customer })} />
     <datalist id={listId}>{book.customers.map(person => <option key={person.id} value={person.name} />)}</datalist>
@@ -143,11 +235,54 @@ function OrderFields({ draft: saved, book, original, update }: {
       validationMessage={pricing.issue?.field === 'quotedRate' ? pricing.issue.message : undefined}
       onChange={quotedRate => update({ ...draft, quotedRate })} />
     </Section>
-    {lines.map((line, index) => <LineEditor key={line.id} line={line} index={index} stock={book.stock}
-      available={stockId => availableForLine(stockId, index)} quantity={quantities[index]} totals={totals[index]} profit={profits[index]} delivery={deliveries[index]}
-      change={patch => update({ ...draft, lines: draft.lines.map(item => item.id === line.id ? { ...item, ...patch } : item) })}
-      remove={draft.lines.length === 1 ? undefined : () => update({ ...draft, lines: draft.lines.filter(item => item.id !== line.id) })} />)}
-    <button type="button" className="button add-line" onClick={() => update({ ...draft, lines: [...draft.lines, blankLine()] })}><Plus size={18} />Add another item</button>
+    {lines.map((line, index) => {
+      const { product, variant } = stockById.get(line.stockId) ?? line
+      const title = [product.trim() || `Item ${index + 1}`, variant.trim()].filter(Boolean).join(' · ')
+      return <div className="panel order-item-row" key={line.id}>
+        <div className="order-item-name"><Package size={18} aria-hidden="true" /><strong>{title}</strong></div>
+        <div className="button-row order-item-actions">
+          {(draft.kind !== 'editOrder' || lines.length > 1) && <button type="button" className="icon-button" aria-label={'Delete item ' + (index + 1)}
+            aria-haspopup="dialog" onClick={() => setDeleteTarget({ id: line.id, title })}><Trash2 size={18} /></button>}
+          <button type="button" className="icon-button" aria-label={'Edit ' + title} aria-haspopup="dialog"
+            onClick={() => setEditingLine(draft.lines[index])}><Pencil size={18} /></button>
+        </div>
+      </div>
+    })}
+    <button ref={addItemButton} type="button" name="items" className="button add-line" aria-haspopup="dialog" onClick={() => setEditingLine(blankLine())}>
+      <Plus size={18} />{lines.length ? 'Add another item' : 'Add item'}</button>
+    <dialog ref={popup} className="order-item-dialog" aria-labelledby={popupTitle} onCancel={event => {
+      event.preventDefault()
+      setEditingLine(null)
+    }}>
+      {editingLine && popupLine && <>
+        <div className="order-item-header"><h2 id={popupTitle}>Item {popupIndex + 1}</h2>
+          <button type="button" className="icon-button" aria-label="Close item" autoFocus onClick={() => setEditingLine(null)}><X size={20} /></button>
+        </div>
+        <div className="order-item-content">
+          <LineEditor key={popupLine.id} line={popupLine} index={popupIndex} stock={book.stock} available={stockId => availableForLine(stockId, popupIndex)}
+            quantity={editingIndex === -1 ? 1 : quantities[editingIndex]} totals={totals[editingIndex] ?? null}
+            profit={profits[editingIndex] ?? { value: null }} delivery={deliveries[editingIndex] ?? { deliveryThb: null }}
+            change={patch => changeLine(editingLine, patch)} />
+        </div>
+        <div className="order-item-footer">
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <button type="button" className="button primary" data-next-control onClick={() => setEditingLine(null)}><Check size={18} />Done</button>
+        </div>
+      </>}
+    </dialog>
+    <dialog ref={deletePopup} className="confirm-dialog" aria-labelledby={deleteTitle} aria-describedby={deleteDescription} onCancel={event => {
+      event.preventDefault()
+      closeDelete()
+    }}>
+      <div className="confirm-box">
+        <strong id={deleteTitle}>Delete {deleteTarget?.title ?? 'this item'}?</strong>
+        <p id={deleteDescription}>This removes the item from the order draft.</p>
+        <div className="button-row">
+          <button type="button" className="button secondary" autoFocus onClick={closeDelete}>Cancel</button>
+          <button type="button" className="button danger" onClick={deleteLine}>Delete item</button>
+        </div>
+      </div>
+    </dialog>
     <Section title="Payment" icon={Wallet} matchesField={field => field === 'left' || field === 'discountMmk'}>
       <Field name="discountMmk" label="Discount" numeric="mmk" unit="MMK" placeholder="Optional" value={draft.discountMmk ?? ''}
         validationMessage={pricing.issue?.field === 'discountMmk' ? pricing.issue.message : undefined} onChange={discountMmk => update({ ...draft, discountMmk })} />
@@ -165,15 +300,16 @@ function OrderFields({ draft: saved, book, original, update }: {
   </>
 }
 
-function Fields({ draft, book, update }: { draft: Draft; book: Ledger; update: (draft: Draft) => void }) {
+function Fields({ draft, book, update, error }: { draft: Draft; book: Ledger; update: (draft: Draft) => void; error: string }) {
   switch (draft.kind) {
-    case 'order': return <OrderFields draft={draft} book={book} update={update} />
+    case 'order': return <OrderFields draft={draft} book={book} update={update} error={error} />
     case 'editOrder': {
       const order = book.orders.find(item => item.id === draft.orderId)
       if (!order) return <Missing />
-      return <OrderFields draft={draft} book={orderEditContext(book, order).available} original={order} update={update} />
+      return <OrderFields draft={draft} book={orderEditContext(book, order).available} original={order} update={update} error={error} />
     }
-    case 'stock': return <Section title="Stock purchase" icon={Box}>
+    case 'stock':
+    case 'editStock': return <Section title="Stock purchase" icon={Box}>
       <Field name="date" label="Purchase date" type="date" required value={draft.date} onChange={date => update({ ...draft, date })} />
       <ProductFields values={draft} change={patch => update({ ...draft, ...patch })} /></Section>
     case 'costs': {
@@ -182,7 +318,8 @@ function Fields({ draft, book, update }: { draft: Draft; book: Ledger; update: (
         {stock?.variant && <p className="muted">{stock.variant}</p>}
         <BuyPriceField value={draft.buyThb} onChange={buyThb => update({ ...draft, buyThb })} /></Section>
     }
-    case 'expense': return <Section title="Expense details" icon={ReceiptText}>
+    case 'expense':
+    case 'editExpense': return <Section title="Expense details" icon={ReceiptText}>
       <Field name="description" label="Description" required value={draft.description} onChange={description => update({ ...draft, description })} />
       <div className="fields two"><Field name="amount" label="Amount paid" numeric="thb" unit="THB" required value={draft.amount} onChange={amount => update({ ...draft, amount })} />
         <Field name="date" label="Expense date" type="date" required value={draft.date} onChange={date => update({ ...draft, date })} /></div></Section>
@@ -196,14 +333,21 @@ function Fields({ draft, book, update }: { draft: Draft; book: Ledger; update: (
         <Field name="left" label="Left to get" numeric="mmk" unit="MMK" required value={draft.left} onChange={left => update({ ...draft, left })} />
         <button type="button" className="button secondary" onClick={() => update({ ...draft, left: '0' })}><Check size={17} />Mark fully paid</button></Section>
     }
-    case 'exchange': {
+    case 'exchange':
+    case 'editExchange': {
+      const exchange = draft.kind === 'editExchange' ? book.exchanges.find(item => item.id === draft.exchangeId) : undefined
+      if (draft.kind === 'editExchange' && !exchange) return <Missing />
       const available = dashboard(book).finalMmk
       return <Section title="Exchange details" icon={ArrowLeftRight}>
-        <div className="subtotal"><span>Available to exchange</span><strong>{money(available, 'MMK')}</strong></div>
-        {draft.openingMmk !== available && <button type="button" className="button secondary"
-          onClick={() => update({ ...draft, openingMmk: available, remaining: '' })}>Refresh starting balance</button>}
-        <Field name="remaining" label="MMK remaining after exchange" numeric="mmk" unit="MMK" required value={draft.remaining}
-          onChange={remaining => update({ ...draft, remaining })} hint="Enter 0 if you exchanged the entire balance." />
+        <div className="subtotal"><span>{exchange ? 'Maximum MMK for this exchange' : 'Available to exchange'}</span>
+          <strong>{money(available + (exchange?.mmk ?? 0), 'MMK')}</strong></div>
+        {draft.kind === 'editExchange' ? <Field name="exchanged" label="MMK exchanged" numeric="mmk" unit="MMK" required value={draft.exchanged}
+          onChange={exchanged => update({ ...draft, exchanged })} /> : <>
+          {draft.openingMmk !== available && <button type="button" className="button secondary"
+            onClick={() => update({ ...draft, openingMmk: available, remaining: '' })}>Refresh starting balance</button>}
+          <Field name="remaining" label="MMK remaining after exchange" numeric="mmk" unit="MMK" required value={draft.remaining}
+            onChange={remaining => update({ ...draft, remaining })} hint="Enter 0 if you exchanged the entire balance." />
+        </>}
         <Field name="received" label="Actual THB received" numeric="thb" unit="THB" required value={draft.received} onChange={received => update({ ...draft, received })} />
         <Field name="date" label="Exchange date" type="date" required value={draft.date} onChange={date => update({ ...draft, date })} /></Section>
     }
@@ -215,6 +359,7 @@ function Editor({ seed, book }: { seed: Draft; book: Ledger }) {
   const { refresh } = useTracker()
   const online = useOnline()
   const navigate = useNavigate()
+  const location = useLocation()
   const [draft, setDraft] = useState(seed)
   const [issue, setIssue] = useState<InputIssue | null>(null)
   const [error, setError] = useState('')
@@ -226,6 +371,8 @@ function Editor({ seed, book }: { seed: Draft; book: Ledger }) {
   const saved = useRef(seed.revision)
   const latestWrite = useRef(Promise.resolve())
   const lock = useRef(false)
+  const returnTo = draft.kind === 'editStock' ? '/stock/' + draft.stockId :
+    draft.kind === 'editExchange' ? '/exchanges' : draft.kind === 'editExpense' ? '/expenses' : undefined
 
   function update(value: Draft) {
     const previous = current.current.revision
@@ -234,7 +381,7 @@ function Editor({ seed, book }: { seed: Draft; book: Ledger }) {
     setDraft(next)
     setError('')
     setIssue(null)
-    latestWrite.current = saveDraft(next, previous).then(() => { saved.current = next.revision; setSavedRevision(next.revision) })
+    latestWrite.current = autosaveDraft(next, previous).then(() => { saved.current = next.revision; setSavedRevision(next.revision) })
       .catch(e => setError('Draft could not be saved. ' + errorMessage(e)))
   }
   async function finish(action: 'confirm' | 'keep' | 'discard') {
@@ -254,7 +401,8 @@ function Editor({ seed, book }: { seed: Draft; book: Ledger }) {
       if (action === 'discard') await discardDraft(value.id, value.revision)
       const confirmed = action === 'confirm' ? await confirmDraft(value.id, value.revision) : undefined
       await refresh()
-      navigate('/', { replace: true, state: confirmed?.orderId ? { receiptOrderId: confirmed.orderId } : null })
+      if (returnTo && location.state?.from === returnTo) navigate(-1)
+      else navigate(returnTo ?? '/', { replace: true, state: confirmed?.orderId ? { receiptOrderId: confirmed.orderId } : null })
     } catch (e) {
       if (e instanceof InputIssue) {
         setIssue(e)
@@ -267,21 +415,27 @@ function Editor({ seed, book }: { seed: Draft; book: Ledger }) {
       setError(errorMessage(e))
     } finally { lock.current = false; setBusy(false) }
   }
-  function submit(event: FormEvent) { event.preventDefault(); void finish(online ? 'confirm' : 'keep') }
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!event.currentTarget.querySelector('dialog[open]')) void finish(online ? 'confirm' : 'keep')
+  }
   function nextField(event: KeyboardEvent<HTMLFormElement>) {
     const input = event.target
     if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 ||
       !(input instanceof HTMLInputElement) || input.type !== 'text') return
     event.preventDefault()
-    const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('input:not([type=radio]), select, textarea, input[type=radio]:checked, button[type=submit]'))
-      .filter(control => !control.matches(':disabled') && !control.closest('[hidden]'))
+    const scope = input.closest('dialog') ?? event.currentTarget
+    const controls = Array.from(scope.querySelectorAll<HTMLElement>('input:not([type=radio]), input[type=radio]:checked, button[type=submit], [data-next-control]'))
+      .filter(control => !control.matches(':disabled') && !control.closest('[hidden], dialog:not([open])'))
     controls[controls.indexOf(input) + 1]?.focus()
   }
   const saveStatus = savedRevision === draft.revision ? 'Draft saved on this device' : error ? 'Draft has unsaved changes' : 'Saving draft…'
-  return <div className="entry-page"><Back to={draft.kind === 'editOrder' ? '/orders/' + draft.orderId : '/'}>Back</Back><PageTitle title={kindLabels[draft.kind]} detail={<><FilePenLine size={15} />{saveStatus}</>} />
+  const back = draft.kind === 'editOrder' ? '/orders/' + draft.orderId : returnTo ?? '/'
+  return <div className="entry-page">
+    <BackPageTitle to={back} title={draft.kind === 'order' ? 'New Order' : kindLabels[draft.kind]} detail={saveStatus} />
     {!online && <div className="notice"><CloudOff size={18} />Offline. You can finish this draft and confirm after reconnecting.</div>}
     <IssueContext.Provider value={issue}><form ref={form} onSubmit={submit} onKeyDown={nextField} noValidate><fieldset className="form-body" disabled={busy}>
-      <Fields draft={draft} book={book} update={update} />
+      <Fields draft={draft} book={book} update={update} error={error} />
       {error && <div className="form-error" role="alert">{error}</div>}
       {discarding ? <div className="confirm-box"><strong>Discard this draft?</strong><div className="button-row">
         <button type="button" className="button secondary" onClick={() => setDiscarding(false)}>Keep draft</button>

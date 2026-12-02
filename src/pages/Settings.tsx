@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Download, HardDriveDownload, MonitorSmartphone, Smartphone, Type, Upload } from 'lucide-react'
-import { Back, PageTitle } from '../components'
+import { BackPageTitle } from '../components'
 import { fontSizeRange, useInstall } from '../device'
 import type { useFontSize } from '../device'
 import { encodeBackup, readBackup } from '../backup'
@@ -70,7 +70,7 @@ function Transfer() {
 export function Settings({ fontSize, changeFontSize }: ReturnType<typeof useFontSize>) {
   const device = useInstall()
   const [error, setError] = useState('')
-  return <div className="detail-page"><Back to="/">Back</Back><PageTitle title="Settings" />
+  return <div className="detail-page"><BackPageTitle to="/" title="Settings" />
     <section className="panel form-section font-setting">
       <div className="font-setting-title"><h2><Type size={20} /><label htmlFor="font-size">Font size</label></h2>
         <span aria-hidden="true">{fontSize}%</span></div>

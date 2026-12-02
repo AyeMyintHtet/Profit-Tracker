@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { blankLine, newId, newOrderId, orderSchema, stockSchema, today } from './model.ts'
+import { blankLine, exchangeSchema, expenseSchema, newId, newOrderId, orderSchema, stockSchema, today } from './model.ts'
 import type { Draft, DraftKind, DraftLine, DraftOf, Ledger, Order, SaleLine, Stock } from './model.ts'
 import { deliveryChargeMmk, extended, InputIssue, lineProfitThb, lineTotals, mmkToThb, orderProfitAfterDelivery, readNumber, readQuote, requireText, sum } from './money.ts'
 
@@ -213,9 +213,8 @@ export function makeDraft(kind: DraftKind, book: Ledger, target?: string): Draft
   const base = { id: newId(), date: today(), revision: 0, updatedAt: new Date().toISOString() }
   switch (kind) {
     case 'order': {
-      const line = blankLine()
-      if (target && book.stock.some(item => item.id === target)) line.stockId = target
-      return { ...base, kind, customer: '', lines: [line], payment: 'unpaid', left: '' }
+      const lines = target && book.stock.some(item => item.id === target) ? [{ ...blankLine(), stockId: target }] : []
+      return { ...base, kind, customer: '', lines, payment: 'unpaid', left: '' }
     }
     case 'editOrder': {
       const order = book.orders.find(item => item.id === target)
@@ -243,10 +242,29 @@ export function makeDraft(kind: DraftKind, book: Ledger, target?: string): Draft
     }
     case 'stock':
       return { ...base, kind, product: '', description: '', variant: '', quantity: '1', buyThb: '', actualCargoThb: '0' }
+    case 'editStock': {
+      const stock = book.stock.find(item => item.id === target)
+      if (!stock) throw new Error('This stock item is unavailable.')
+      return { ...base, kind, stockId: stock.id, startingVersion: JSON.stringify(stockSchema.parse(stock)),
+        date: stock.date, product: stock.product, variant: stock.variant, description: stock.description,
+        quantity: String(stock.quantity), buyThb: String(stock.buyThb ?? '') }
+    }
     case 'expense':
       return { ...base, kind, description: '', amount: '' }
+    case 'editExpense': {
+      const expense = book.expenses.find(item => item.id === target)
+      if (!expense) throw new Error('This expense is unavailable.')
+      return { ...base, kind, expenseId: expense.id, startingVersion: JSON.stringify(expenseSchema.parse(expense)),
+        date: expense.date, description: expense.description, amount: String(expense.thb) }
+    }
     case 'exchange':
       return { ...base, kind, openingMmk: dashboard(book).finalMmk, remaining: '', received: '' }
+    case 'editExchange': {
+      const exchange = book.exchanges.find(item => item.id === target)
+      if (!exchange) throw new Error('This exchange is unavailable.')
+      return { ...base, kind, exchangeId: exchange.id, startingVersion: JSON.stringify(exchangeSchema.parse(exchange)),
+        date: exchange.date, exchanged: String(exchange.mmk), received: String(exchange.thb) }
+    }
     case 'balance': {
       const order = book.orders.find(order => order.id === target)
       if (!order) throw new Error('This order is unavailable.')
@@ -272,7 +290,14 @@ function leftToGet(raw: string, max: number) {
   return left
 }
 
+function readExchangeReceived(raw: string) {
+  const received = readNumber(raw, 'thb', 'received', true)
+  if (!received) throw new InputIssue('received', 'Enter the actual THB received.')
+  return received
+}
+
 function confirmOrder(book: Ledger, draft: OrderDraft, original?: Order, reservedIds: readonly string[] = []): Ledger {
+  if (!draft.lines.length) throw new InputIssue('items', 'Add at least one item before confirming the order.')
   const customerName = requireText(draft.customer, 'customer', 'Enter a customer name.').normalize('NFC').replace(/\s+/g, ' ')
   const existing = book.customers.find(person => person.name.toLocaleLowerCase() === customerName.toLocaleLowerCase())
   const customer = existing ?? { id: draft.id, name: customerName }
@@ -355,13 +380,26 @@ export function postDraft(book: Ledger, draft: Draft, reservedIds: readonly stri
       const updated = changed.orders[changed.orders.length - 1]
       return { ...changed, orders: book.orders.map(order => order.id === original.id ? updated : order) }
     }
-    case 'stock': {
-      const item = {
-        id: draft.id, date: draft.date, product: requireText(draft.product, 'product', 'Enter a product name.'),
+    case 'stock':
+    case 'editStock': {
+      const details = {
+        date: draft.date, product: requireText(draft.product, 'product', 'Enter a product name.'),
         variant: draft.variant.trim(), description: draft.description.trim(),
-        quantity: readNumber(draft.quantity, 'quantity', 'quantity', true), ...stockCosts(draft),
+        quantity: readNumber(draft.quantity, 'quantity', 'quantity', true),
+        buyThb: readNumber(draft.buyThb, 'thb', 'buyThb'),
       }
-      return { ...book, stock: [...book.stock, item] }
+      if (draft.kind === 'stock') {
+        const actualCargoThb = readNumber(draft.actualCargoThb, 'thb', 'actualCargoThb')
+        return { ...book, stock: [...book.stock, { id: draft.id, ...details, actualCargoThb }] }
+      }
+      const original = book.stock.find(item => item.id === draft.stockId)
+      if (!original) throw new Error('This stock item is unavailable.')
+      if (draft.startingVersion !== JSON.stringify(stockSchema.parse(original))) {
+        throw new Error('This stock item changed. Discard this draft and reopen the item to edit it.')
+      }
+      const sold = original.quantity - (onHand(book).get(original.id) ?? 0)
+      if (details.quantity < sold) throw new InputIssue('quantity', `Purchase quantity must cover the ${sold} units already sold.`)
+      return { ...book, stock: book.stock.map(item => item.id === original.id ? { ...original, ...details } : item) }
     }
     case 'costs': {
       if (!book.stock.some(item => item.id === draft.stockId)) throw new Error('This stock item is unavailable.')
@@ -378,11 +416,20 @@ export function postDraft(book: Ledger, draft: Draft, reservedIds: readonly stri
       }
       return { ...book, orders: book.orders.map(item => item.id === order.id ? { ...item, leftMmk } : item) }
     }
-    case 'expense': {
+    case 'expense':
+    case 'editExpense': {
       const description = requireText(draft.description, 'description', 'Enter an expense description.')
       const thb = readNumber(draft.amount, 'thb', 'amount', true)
       if (!thb) throw new InputIssue('amount', 'Enter an expense greater than zero.')
-      return { ...book, expenses: [...book.expenses, { id: draft.id, date: draft.date, description, thb }] }
+      const details = { date: draft.date, description, thb }
+      if (draft.kind === 'expense') return { ...book, expenses: [...book.expenses, { id: draft.id, ...details }] }
+
+      const original = book.expenses.find(item => item.id === draft.expenseId)
+      if (!original) throw new Error('This expense is unavailable.')
+      if (draft.startingVersion !== JSON.stringify(expenseSchema.parse(original))) {
+        throw new Error('This expense changed. Discard this draft and reopen the expense to edit it.')
+      }
+      return { ...book, expenses: book.expenses.map(item => item.id === original.id ? { ...original, ...details } : item) }
     }
     case 'exchange': {
       const available = dashboard(book).finalMmk
@@ -390,9 +437,22 @@ export function postDraft(book: Ledger, draft: Draft, reservedIds: readonly stri
       const remaining = readNumber(draft.remaining, 'mmk', 'remaining', true)
       const mmk = available - remaining
       if (mmk <= 0) throw new InputIssue('remaining', 'MMK remaining must be less than the available balance.')
-      const thb = readNumber(draft.received, 'thb', 'received', true)
-      if (!thb) throw new InputIssue('received', 'Enter the actual THB received.')
+      const thb = readExchangeReceived(draft.received)
       return { ...book, exchanges: [...book.exchanges, { id: draft.id, date: draft.date, mmk, thb }] }
+    }
+    case 'editExchange': {
+      const original = book.exchanges.find(item => item.id === draft.exchangeId)
+      if (!original) throw new Error('This exchange is unavailable.')
+      if (draft.startingVersion !== JSON.stringify(exchangeSchema.parse(original))) {
+        throw new Error('This exchange changed. Discard this draft and reopen the exchange to edit it.')
+      }
+      const mmk = readNumber(draft.exchanged, 'mmk', 'exchanged', true)
+      if (!mmk) throw new InputIssue('exchanged', 'Enter an amount greater than zero.')
+      if (mmk > dashboard(book).finalMmk + original.mmk) {
+        throw new InputIssue('exchanged', 'The amount exceeds the MMK available for this exchange.')
+      }
+      const thb = readExchangeReceived(draft.received)
+      return { ...book, exchanges: book.exchanges.map(item => item.id === original.id ? { ...original, date: draft.date, mmk, thb } : item) }
     }
   }
 }

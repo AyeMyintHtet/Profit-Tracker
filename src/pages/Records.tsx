@@ -1,10 +1,13 @@
-import { useState } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { ArrowLeftRight, Box, Boxes, CircleDollarSign, ClipboardList, FileSearch, PackageOpen, Pencil, ReceiptText, ShoppingBag } from 'lucide-react'
-import { useTracker } from '../session'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { ArrowLeftRight, Box, Boxes, CircleDollarSign, ClipboardList, FileSearch, PackageOpen, Pencil, ReceiptText, ShoppingBag, Trash2 } from 'lucide-react'
+import { errorMessage, useTracker } from '../session'
+import { deleteStock } from '../storage'
+import type { Stock } from '../model'
 import { dashboard, itemDelivery, itemTotalWithDelivery, onHand, orderMmk, orderProfitThb, orderRate, orderThb, stockValue } from '../ledger'
 import { amount, formatUnitQuote, money } from '../money'
-import { Back, Create, customerName, DraftList, Empty, Field, OrderRow, orderNumber, PageTitle, Payment, shortDate } from '../components'
+import { BackPageTitle, Create, customerName, DraftList, Empty, Field, orderNumber, PageTitle, Payment, shortDate } from '../components'
+import { OrderPages } from '../OrderPages'
 import { ReceiptDownload } from '../ReceiptDownload'
 
 export function Orders() {
@@ -18,31 +21,32 @@ export function Orders() {
     [customerName(ledger, order), orderNumber(order), ...order.lines.map(line => line.product + ' ' + line.variant)]
       .some(value => value.toLocaleLowerCase().includes(query))).reverse().sort((a, b) => b.date.localeCompare(a.date))
   return <><PageTitle title="Orders" detail={ledger.orders.length + ' confirmed orders'} action={<Create kind="order" />} />
-    <DraftList drafts={drafts.filter(d => d.kind === 'order' || d.kind === 'editOrder' || d.kind === 'balance')} />
-    <section className="panel"><div className="list-tools">
-      <Field name="search" label="Search orders" type="search" value={search} onChange={setSearch} placeholder="Customer, product or order number" />
-      <div className="tabs" aria-label="Payment filter">{[['all', 'All orders'], ['unpaid', 'Unpaid'], ['paid', 'Fully paid']].map(([value, label]) =>
-        <button key={value} aria-pressed={status === value} onClick={() => setParams(value === 'all' ? {} : { status: value }, { replace: true })}>{label}</button>)}</div>
-    </div>
-      {orders.map(order => <OrderRow key={order.id} order={order} book={ledger} />)}
-      {!orders.length && <Empty icon={query ? FileSearch : ClipboardList} title={ledger.orders.length ? 'No matching orders' : 'No orders yet'} />}
-    </section></>
+    <DraftList drafts={drafts.filter(d => d.kind === 'order' || d.kind === 'editOrder')} />
+    <section className="panel"><OrderPages orders={orders} book={ledger} viewKey={JSON.stringify([status, query])}
+      empty={<Empty icon={query ? FileSearch : ClipboardList} title={ledger.orders.length ? 'No matching orders' : 'No orders yet'} />}
+      renderTools={pager => <div className="list-tools">
+        <Field name="search" label="Search orders" type="search" value={search} onChange={setSearch}
+          placeholder="Customer, product or order number" headingAction={pager} />
+        <div className="tabs" aria-label="Payment filter">{[['all', 'All orders'], ['unpaid', 'Unpaid'], ['paid', 'Fully paid']].map(([value, label]) =>
+          <button key={value} aria-pressed={status === value} onClick={() => setParams(value === 'all' ? {} : { status: value }, { replace: true })}>{label}</button>)}</div>
+      </div>} /></section></>
 }
 
 export function OrderDetail() {
   const { id } = useParams()
-  const { data: { ledger } } = useTracker()
+  const { data: { ledger, drafts } } = useTracker()
   const order = ledger.orders.find(o => o.id === id)
   if (!order) return <Missing />
   const total = orderMmk(order)
   const { value: totalThb, partial: partialThb } = orderThb(order)
   const rate = orderRate(order.lines.map(line => line.rate))
   const profit = orderProfitThb(ledger, order)
-  return <div className="detail-page"><Back to="/orders">Back</Back>
-    <PageTitle title={customerName(ledger, order)} detail={'Order ' + orderNumber(order) + ' · ' + shortDate(order.date)}
+  return <div className="detail-page">
+    <BackPageTitle to="/orders" title={customerName(ledger, order)} detail={'Order ' + orderNumber(order) + ' · ' + shortDate(order.date)}
       action={<div className="button-row"><Create kind="balance" target={order.id} icon={Pencil} secondary />
         <Create kind="editOrder" target={order.id} icon={Pencil} />
         <ReceiptDownload key={order.id} order={order} customer={customerName(ledger, order)} /></div>} />
+    <DraftList drafts={drafts.filter(d => d.kind === 'balance' && d.orderId === order.id)} />
     <section className="panel form-section"><div className="section-head bare"><h2><CircleDollarSign size={19} />Payment</h2><Payment left={order.leftMmk} /></div>
       <dl className="facts">{!!order.discountMmk && <div><dt>Discount</dt><dd>−{money(order.discountMmk, 'MMK')}</dd></div>}
         <div><dt>Order total</dt><dd>{money(total, 'MMK')}
@@ -81,7 +85,7 @@ export function StockPage() {
   const items = ledger.stock.filter(item => (all || (qty.get(item.id) ?? 0) > 0) &&
     (item.product + ' ' + item.variant).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())).reverse()
   return <><PageTitle title="Stock" detail={'Unsold stock · ' + money(value.value, 'THB') + (value.partial ? ' · Partial' : '')} action={<Create kind="stock" />} />
-    <DraftList drafts={drafts.filter(d => d.kind === 'stock' || d.kind === 'costs')} />
+    <DraftList drafts={drafts.filter(d => d.kind === 'stock' || d.kind === 'editStock' || d.kind === 'costs')} />
     <section className="panel"><div className="list-tools">
       <Field name="search" label="Search stock" type="search" value={search} onChange={setSearch} placeholder="Product or variant" />
       <div className="tabs" aria-label="Stock filter"><button aria-pressed={!all} onClick={() => setParams({}, { replace: true })}>In stock</button>
@@ -94,37 +98,92 @@ export function StockPage() {
 }
 export function StockDetail() {
   const { id } = useParams()
-  const { data: { ledger } } = useTracker()
+  const { data: { ledger }, refresh } = useTracker()
+  const navigate = useNavigate()
+  const [deleteTarget, setDeleteTarget] = useState<Stock | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const deleting = useRef(false)
+  const deleteDialog = useRef<HTMLDialogElement>(null)
+  const deleteTitle = useId()
+  const deleteDescription = useId()
   const item = ledger.stock.find(item => item.id === id)
+  const confirmingDelete = !!item && deleteTarget?.id === item.id
+  useLayoutEffect(() => {
+    const dialog = deleteDialog.current
+    if (confirmingDelete && dialog && !dialog.open) dialog.showModal()
+    if (!confirmingDelete && dialog?.open) dialog.close()
+  }, [confirmingDelete])
+
   if (!item) return <Missing />
   const qty = onHand(ledger).get(item.id) ?? 0
   const cost = stockValue([item], () => qty, { includeCargo: false })
-  return <div className="detail-page"><Back to="/stock">Back</Back><PageTitle title={item.product}
-    detail={[item.variant, shortDate(item.date)].filter(Boolean).join(' · ')} action={<Create kind="costs" target={id} icon={Pencil} />} />
+  const hasSoldUnits = qty < item.quantity
+  const boughtForOrder = ledger.orders.some(order => order.lines.some(line => line.id === item.id && line.stockId === item.id))
+
+  async function confirmDelete() {
+    if (!deleteTarget || deleting.current) return
+    deleting.current = true
+    setBusy(true)
+    setError('')
+    try {
+      await deleteStock(deleteTarget)
+      await refresh()
+      navigate('/stock', { replace: true })
+    } catch (e) { setError(errorMessage(e)) }
+    finally { deleting.current = false; setBusy(false) }
+  }
+
+  return <div className="detail-page"><BackPageTitle to="/stock" title={item.product}
+    detail={[item.variant, shortDate(item.date)].filter(Boolean).join(' · ')}
+    action={<div className="button-row">
+      <Create kind={boughtForOrder ? 'costs' : 'editStock'} target={item.id} icon={Pencil} />
+      <button type="button" className="button danger" disabled={hasSoldUnits} onClick={() => {
+        setError(''); setDeleteTarget(item)
+      }}><Trash2 size={18} />Delete stock</button>
+    </div>} />
     <section className="panel form-section"><h2><Boxes size={20} />Stock details</h2>
       {item.description && <p className="description">{item.description}</p>}
       <dl className="facts"><div><dt>Purchased</dt><dd>{item.quantity} units</dd></div><div><dt>On hand</dt><dd>{qty} units</dd></div>
         <div><dt>Buy price / unit</dt><dd>{money(item.buyThb, 'THB')}</dd></div>
         <div><dt>Unsold value</dt><dd>{money(cost.value, 'THB')}{cost.partial && ' · Partial'}</dd></div></dl>
       {qty > 0 && <Create kind="order" target={item.id} secondary>Sell from stock</Create>}
-    </section></div>
+      {hasSoldUnits && <p className="section-help">Stock with sold units cannot be deleted.</p>}
+    </section>
+    <dialog ref={deleteDialog} className="confirm-dialog" aria-labelledby={deleteTitle} aria-describedby={deleteDescription}
+      onCancel={event => {
+        event.preventDefault()
+        if (!deleting.current) setDeleteTarget(null)
+      }}>
+      <div className="confirm-box">
+        <strong id={deleteTitle}>Delete {deleteTarget?.product ?? item.product} from stock?</strong>
+        <p id={deleteDescription}>This permanently removes the purchase from this device.</p>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <div className="button-row">
+          <button type="button" className="button secondary" autoFocus disabled={busy} onClick={() => setDeleteTarget(null)}>Cancel</button>
+          <button type="button" className="button danger" disabled={busy} onClick={() => void confirmDelete()}>{busy ? 'Deleting…' : 'Delete stock'}</button>
+        </div>
+      </div>
+    </dialog></div>
 }
 
 export function Transactions({ kind }: { kind: 'expense' | 'exchange' }) {
   const { data: { ledger, drafts } } = useTracker()
   const totals = dashboard(ledger)
   const expense = kind === 'expense'
+  const editKind = expense ? 'editExpense' : 'editExchange'
   const rows = expense ? ledger.expenses.map(row => ({ ...row, label: row.description, value: money(row.thb, 'THB') })) :
     ledger.exchanges.map(row => ({ ...row, label: money(row.mmk, 'MMK') + ' exchanged', value: money(row.thb, 'THB') + ' received' }))
   const Icon = expense ? ReceiptText : ArrowLeftRight
-  return <div className="detail-page"><Back to="/">Back</Back><PageTitle title={expense ? 'General costs' : 'Exchanges'}
+  return <div className="detail-page"><BackPageTitle to="/" title={expense ? 'General costs' : 'Exchanges'}
     detail={expense ? 'Lifetime expenses · ' + money(totals.generalThb, 'THB') : 'Available to exchange · ' + money(totals.finalMmk, 'MMK')}
     action={<Create kind={kind} />} />
-    <DraftList drafts={drafts.filter(d => d.kind === kind)} />
+    <DraftList drafts={drafts.filter(d => d.kind === kind || d.kind === editKind)} />
     <section className="panel"><div className="section-head"><h2><Icon size={19} />{expense ? 'Expenses' : 'Exchange history'}</h2>
       {!expense && <span className="quantity">{amount(totals.receivedThb)} THB received</span>}</div>
       {rows.reverse().sort((a, b) => b.date.localeCompare(a.date)).map(row => <div key={row.id} className="list-row">
-        <span className="row-title"><strong>{row.label}</strong><small>{shortDate(row.date)}</small></span><b>{row.value}</b></div>)}
+        <span className="row-title"><strong>{row.label}</strong><small>{shortDate(row.date)}</small></span><b>{row.value}</b>
+        <Create kind={editKind} target={row.id} icon={Pencil} iconOnly /></div>)}
       {!rows.length && <Empty icon={Icon} title={expense ? 'No expenses yet' : 'No exchanges yet'} />}</section></div>
 }
 export function Missing() {

@@ -42,7 +42,8 @@ export function TrackerProvider({ children }: { children: ReactNode }) {
   async function start(kind: DraftKind, target?: string) {
     const draft = await startDraft(kind, target)
     await refresh()
-    navigate('/draft/' + draft.id)
+    const returnToCurrentPage = kind === 'editStock' || kind === 'editExchange' || kind === 'editExpense'
+    navigate('/draft/' + draft.id, returnToCurrentPage ? { state: { from: location.pathname } } : undefined)
   }
   if (!data || error) return <main className="boot">
     <img src={import.meta.env.BASE_URL + 'mark.svg'} width="56" height="56" alt="" />

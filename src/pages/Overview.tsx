@@ -5,7 +5,7 @@ import type { LucideIcon } from 'lucide-react'
 import { useTracker } from '../session'
 import { dashboard } from '../ledger'
 import { amount, money } from '../money'
-import { Create, customerName, DraftList, PageTitle } from '../components'
+import { Create, customerName, PageTitle } from '../components'
 import { ReceiptDownload } from '../ReceiptDownload'
 import type { Ledger } from '../model'
 
@@ -75,7 +75,7 @@ function ReceiptPrompt({ ledger }: { ledger: Ledger }) {
 }
 
 export function Overview() {
-  const { data: { ledger, drafts } } = useTracker()
+  const { data: { ledger } } = useTracker()
   const totals = dashboard(ledger)
   return <>
     <PageTitle title="Overview" action={<Create kind="order" />} />
@@ -97,7 +97,6 @@ export function Overview() {
         </div>
       </Link>
     </section>
-    <DraftList drafts={drafts} />
     <ReceiptPrompt ledger={ledger} />
   </>
 }

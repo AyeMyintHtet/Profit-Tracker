@@ -19,10 +19,11 @@
 .receipt-quantity { width: 41px; }
 .receipt-price { width: 81px; }
 .receipt-items th, .receipt-items td { border: 1px solid #ac7874; overflow-wrap: anywhere; vertical-align: top; }
-.receipt-items th { padding: 4px 7px; background: #f1c2bf; text-align: left; font-weight: 700; }
+.receipt-items th { padding: 4px 7px; background: #f1c2bf; text-align: center; font-weight: 700; }
+.receipt-items th:first-child { padding-inline: 3px; }
 .receipt-items th:last-child { padding-inline: 3px; font-size: 14px; vertical-align: middle; white-space: nowrap; }
 .receipt-items td { height: 46px; padding: 4px 7px; white-space: pre-wrap; }
-.receipt-items td:first-child, .receipt-items th:last-child, .receipt-items td:last-child { text-align: center; }
+.receipt-items td:first-child, .receipt-items td:last-child { text-align: center; }
 .receipt-items td:first-child, .receipt-items td:last-child, .receipt-items td:nth-child(2) > div:first-child { font-weight: 600; }
 .receipt-items td:last-child { padding-inline: 4px; font-size: 14px; }
 .receipt-summary { position: relative; min-height: 110px; padding: 8px 28px 7px 185px; }

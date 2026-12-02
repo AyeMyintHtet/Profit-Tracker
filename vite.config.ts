@@ -8,7 +8,7 @@ export default defineConfig({
     react(),
     VitePWA({
       manifest: false,
-      injectRegister: 'script-defer',
+      injectRegister: false,
       registerType: 'prompt',
       workbox: {
         globPatterns: ['**/*.{html,js,css,woff,woff2,svg,png,jpg,webmanifest}'],

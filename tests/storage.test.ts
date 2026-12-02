@@ -2,9 +2,9 @@ import 'fake-indexeddb/auto'
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
 import { encodeBackup, readBackup } from '../src/backup.ts'
-import { emptyLedger } from '../src/model.ts'
+import { blankLine, emptyLedger } from '../src/model.ts'
 import { dashboard, makeDraft, onHand, postDraft } from '../src/ledger.ts'
-import { confirmDraft, discardDraft, importBackup, readRecords, saveDraft, startDraft } from '../src/storage.ts'
+import { autosaveDraft, confirmDraft, deleteStock, discardDraft, importBackup, readRecords, saveDraft, startDraft, waitForDraftSaves } from '../src/storage.ts'
 
 beforeEach(async () => {
   await importBackup(readBackup(encodeBackup({ ledger: emptyLedger(), drafts: [] })))
@@ -13,10 +13,13 @@ beforeEach(async () => {
 test('offline edits survive reopening, export includes the latest keystroke, and reconnect confirms only once', async () => {
   const draft = await startDraft('order')
   assert.ok(draft.kind === 'order')
+  assert.deepEqual(draft.lines, [])
+  assert.deepEqual(readBackup(encodeBackup(await readRecords())).drafts, [draft])
+  await assert.rejects(confirmDraft(draft.id, 0, () => true), /Add at least one item/)
   const first = { ...draft, revision: 1, customer: 'May' }
   const second = {
     ...first, revision: 2, payment: 'paid' as const,
-    lines: [{ ...first.lines[0], product: 'Dress', buyThb: '12.50', actualCargoThb: '0', itemMmk: '3500', rate: '100' }],
+    lines: [{ ...blankLine(), product: 'Dress', buyThb: '12.50', actualCargoThb: '0', itemMmk: '3500', rate: '100' }],
   }
   await Promise.all([saveDraft(first, 0), saveDraft(second, 1), readRecords().then(records => {
     assert.deepEqual(records.drafts, [second])
@@ -35,6 +38,28 @@ test('offline edits survive reopening, export includes the latest keystroke, and
   assert.equal(dashboard(records.ledger).invest.value, 12.5)
   await assert.rejects(saveDraft({ ...second, revision: 3 }, 2), /Reopen/)
   assert.equal((await readRecords()).drafts.length, 0)
+})
+
+test('an app update waits for the latest draft and blocks if that save fails', async () => {
+  const draft = await startDraft('order')
+  assert.ok(draft.kind === 'order')
+  const first = { ...draft, revision: 1, customer: 'May' }
+  const latest = { ...first, revision: 2, customer: 'May Lin' }
+  await Promise.all([
+    autosaveDraft(first, 0),
+    autosaveDraft(latest, 1),
+    waitForDraftSaves().then(async () => assert.deepEqual((await readRecords()).drafts, [latest])),
+  ])
+
+  const unsaved = { ...latest, revision: 3, customer: 'May Lin Aye' }
+  await Promise.all([
+    assert.rejects(autosaveDraft(unsaved, 1), /draft changed elsewhere/),
+    assert.rejects(waitForDraftSaves(), /unsaved changes/),
+  ])
+  assert.deepEqual((await readRecords()).drafts, [latest])
+  await saveDraft(unsaved, 2)
+  await waitForDraftSaves()
+  assert.deepEqual((await readRecords()).drafts, [unsaved])
 })
 
 test('competing stock sales commit atomically and leave the rejected order as a draft', async () => {
@@ -57,12 +82,75 @@ test('competing stock sales commit atomically and leave the rejected order as a 
   assert.equal(records.drafts.length, 1)
 })
 
+test('stock edits survive backups and respect units sold after the draft opened', async () => {
+  const stock = { ...makeDraft('stock', emptyLedger()), product: 'Bag', quantity: '4', actualCargoThb: '12' }
+  const ledger = postDraft(emptyLedger(), stock)
+  await importBackup(readBackup(encodeBackup({ ledger, drafts: [] })))
+
+  const edit = await startDraft('editStock', stock.id)
+  assert.ok(edit.kind === 'editStock')
+  assert.equal(edit.product, 'Bag')
+  assert.equal(edit.quantity, '4')
+  assert.equal((await startDraft('editStock', stock.id)).id, edit.id)
+  const updated = { ...edit, revision: 1, product: 'Tote', variant: 'Blue', description: 'Canvas',
+    quantity: '1', date: '2026-01-15', buyThb: '25.50' }
+  await saveDraft(updated, edit.revision)
+
+  const sale = await startDraft('order', stock.id)
+  assert.ok(sale.kind === 'order')
+  Object.assign(sale.lines[0], { quantity: '2', itemMmk: '1000', rate: '100' })
+  await saveDraft({ ...sale, customer: 'May', revision: 1 }, sale.revision)
+  await confirmDraft(sale.id, 1, () => true)
+  const records = readBackup(encodeBackup(await readRecords()))
+  await importBackup(records)
+
+  await assert.rejects(confirmDraft(edit.id, 1, () => true), /2 units already sold/)
+  assert.deepEqual(await readRecords(), { ledger: records.ledger, drafts: [updated] })
+  await saveDraft({ ...updated, revision: 2, quantity: '3' }, 1)
+  await confirmDraft(edit.id, 2, () => true)
+  const saved = await readRecords()
+  assert.deepEqual(saved.drafts, [])
+  assert.deepEqual(saved.ledger.stock, [{ id: stock.id, product: 'Tote', variant: 'Blue', description: 'Canvas',
+    quantity: 3, date: '2026-01-15', buyThb: 25.5, actualCargoThb: 12 }])
+  assert.deepEqual(saved.ledger.orders, records.ledger.orders)
+  assert.equal(onHand(saved.ledger).get(stock.id), 1)
+})
+
+test('only unreferenced stock can be deleted, even when a draft changes concurrently', async () => {
+  const book = emptyLedger()
+  const first = { ...makeDraft('stock', book), product: 'Tote', quantity: '2' }
+  const second = { ...makeDraft('stock', book), product: 'Hat' }
+  const ledger = postDraft(postDraft(book, first), second)
+  const [tote, hat] = ledger.stock
+  await importBackup(readBackup(encodeBackup({ ledger, drafts: [] })))
+
+  const sale = await startDraft('order', tote.id)
+  assert.ok(sale.kind === 'order')
+  await assert.rejects(deleteStock(tote), /A saved draft uses this stock/)
+  Object.assign(sale.lines[0], { itemMmk: '1000', rate: '100' })
+  await saveDraft({ ...sale, customer: 'May', revision: 1 }, 0)
+  await confirmDraft(sale.id, 1, () => true)
+  await assert.rejects(deleteStock(tote), /sold units/)
+
+  const draft = await startDraft('order')
+  assert.ok(draft.kind === 'order')
+  await assert.rejects(deleteStock({ ...hat, product: 'Old name' }), /stock item changed/)
+  const deletion = deleteStock(hat)
+  const selectDeleted = saveDraft({ ...draft, revision: 1, lines: [{ ...blankLine(), stockId: hat.id }] }, 0)
+  await Promise.all([deletion, assert.rejects(selectDeleted, /stock item is unavailable/)])
+
+  const saved = readBackup(encodeBackup(await readRecords()))
+  assert.deepEqual(saved.ledger.stock, [tote])
+  assert.equal(saved.ledger.orders[0].lines[0].stockId, tote.id)
+  assert.deepEqual(saved.drafts, [draft])
+})
+
 test('concurrent confirmations retry duplicate IDs and assign distinct seven-character order IDs', async ({ mock }) => {
   const drafts = await Promise.all(['May', 'Lin'].map(async customer => {
     const draft = await startDraft('order')
     assert.equal(draft.kind, 'order')
-    const filled = { ...draft, customer, quotedRate: '100', revision: 1 }
-    Object.assign(filled.lines[0], { product: 'Bag', itemThb: '10' })
+    const filled = { ...draft, customer, quotedRate: '100', revision: 1,
+      lines: [{ ...blankLine(), product: 'Bag', itemThb: '10' }] }
     await saveDraft(filled, 0)
     return filled
   }))
@@ -86,7 +174,7 @@ test('an order edit survives a backup and replaces the order and its stock alloc
   const original = { ...makeDraft('order', ledger, stock.id), customer: 'May', payment: 'paid' as const }
   original.lines[0].itemMmk = '1000'
   original.lines[0].rate = '100'
-  const purchase = { ...makeDraft('order', ledger).lines[0], product: 'Scarf', itemMmk: '500', buyThb: '3', rate: '100' }
+  const purchase = { ...blankLine(), product: 'Scarf', itemMmk: '500', buyThb: '3', rate: '100' }
   original.lines.push(purchase)
   ledger = postDraft(ledger, original)
   const originalId = ledger.orders[0].id
@@ -119,6 +207,66 @@ test('an order edit survives a backup and replaces the order and its stock alloc
   assert.equal(order.date, '2026-01-01')
   assert.equal(saved.ledger.customers.find(customer => customer.id === order.customerId)?.name, 'Lin')
   assert.equal(dashboard(saved.ledger).finalMmk, 1600)
+})
+
+test('an exchange edit survives a backup and replaces its entry within the available MMK', async () => {
+  const empty = emptyLedger()
+  let ledger = postDraft(empty, {
+    ...makeDraft('order', empty), customer: 'May', payment: 'paid',
+    lines: [{ ...blankLine(), product: 'Bag', itemMmk: '10000', rate: '100' }],
+  })
+  ledger = postDraft(ledger, { ...makeDraft('exchange', ledger), remaining: '4000', received: '60' })
+  ledger = postDraft(ledger, { ...makeDraft('exchange', ledger), remaining: '2000', received: '20' })
+  const [original, other] = ledger.exchanges
+  await importBackup(readBackup(encodeBackup({ ledger, drafts: [] })))
+
+  const draft = await startDraft('editExchange', original.id)
+  assert.ok(draft.kind === 'editExchange')
+  assert.equal((await startDraft('editExchange', original.id)).id, draft.id)
+  assert.deepEqual([draft.date, draft.exchanged, draft.received], [original.date, '6000', '60'])
+
+  const changed = { ...draft, revision: 1, date: '2026-01-15', exchanged: '8001', received: '75.25' }
+  await saveDraft(changed, 0)
+  await importBackup(readBackup(encodeBackup(await readRecords())))
+  await assert.rejects(confirmDraft(draft.id, 1, () => true), /exceeds the MMK available/)
+  assert.deepEqual((await readRecords()).ledger.exchanges, [original, other])
+
+  await saveDraft({ ...changed, revision: 2, exchanged: '7500' }, 1)
+  await confirmDraft(draft.id, 2, () => true)
+  const saved = await readRecords()
+  assert.deepEqual(saved.drafts, [])
+  assert.deepEqual(saved.ledger.exchanges, [{ ...original, date: '2026-01-15', mmk: 7500, thb: 75.25 }, other])
+  assert.equal(dashboard(saved.ledger).finalMmk, 500)
+  assert.equal(dashboard(saved.ledger).receivedThb, 95.25)
+  assert.throws(() => postDraft(saved.ledger, draft), /exchange changed/)
+})
+
+test('an expense edit survives a backup and updates the same entry and lifetime costs', async () => {
+  const empty = emptyLedger()
+  let ledger = postDraft(empty, { ...makeDraft('expense', empty), description: 'Packaging', amount: '12.50' })
+  ledger = postDraft(ledger, { ...makeDraft('expense', ledger), description: 'Transport', amount: '5' })
+  const [original, other] = ledger.expenses
+  await importBackup(readBackup(encodeBackup({ ledger, drafts: [] })))
+
+  const draft = await startDraft('editExpense', original.id)
+  assert.ok(draft.kind === 'editExpense')
+  assert.equal((await startDraft('editExpense', original.id)).id, draft.id)
+  assert.deepEqual([draft.date, draft.description, draft.amount], [original.date, 'Packaging', '12.5'])
+
+  const changed = { ...draft, revision: 1, date: '2026-01-15', description: 'Boxes', amount: '0' }
+  await saveDraft(changed, 0)
+  await importBackup(readBackup(encodeBackup(await readRecords())))
+  await assert.rejects(confirmDraft(draft.id, 1, () => true), /greater than zero/)
+  assert.deepEqual((await readRecords()).ledger.expenses, [original, other])
+
+  await saveDraft({ ...changed, revision: 2, amount: '18.25' }, 1)
+  await confirmDraft(draft.id, 2, () => true)
+  const saved = await readRecords()
+  assert.deepEqual(saved.drafts, [])
+  assert.deepEqual(saved.ledger.expenses, [{ ...original, date: '2026-01-15', description: 'Boxes', thb: 18.25 }, other])
+  assert.equal(dashboard(saved.ledger).generalThb, 23.25)
+  assert.equal(dashboard(saved.ledger).profitThb, -23.25)
+  assert.throws(() => postDraft(saved.ledger, draft), /expense changed/)
 })
 
 test('invalid and interrupted imports preserve the complete previous ledger and drafts', async () => {

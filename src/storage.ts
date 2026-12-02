@@ -1,7 +1,7 @@
 import { openDB } from 'idb'
 import type { DBSchema, IDBPDatabase } from 'idb'
-import { emptyLedger } from './model.ts'
-import type { Draft, DraftKind, Ledger, Records } from './model.ts'
+import { emptyLedger, stockSchema } from './model.ts'
+import type { Draft, DraftKind, Ledger, Records, Stock } from './model.ts'
 import { makeDraft, postDraft } from './ledger.ts'
 import { validateBackup } from './backup.ts'
 import type { Backup } from './backup.ts'
@@ -31,10 +31,19 @@ function database() {
 
 // Enqueue on the input event itself so navigation, export and confirmation see all earlier keystrokes.
 let pending: Promise<void> = Promise.resolve()
+const unsavedDrafts = new Map<string, Draft>()
 function write<T>(action: () => Promise<T>) {
   const result = pending.then(action)
   pending = result.then(() => {}, () => {})
   return result
+}
+export async function waitForDraftSaves() {
+  let queued: Promise<void>
+  do {
+    queued = pending
+    await queued
+  } while (queued !== pending)
+  if (unsavedDrafts.size) throw new Error('A draft has unsaved changes. Save it before updating the app.')
 }
 export async function readRecords(): Promise<Records> {
   await pending
@@ -53,6 +62,9 @@ export function startDraft(kind: DraftKind, target?: string) {
       const active = (await drafts.getAll()).find(d =>
         (d.kind === 'balance' && kind === 'balance' && d.orderId === target) ||
         (d.kind === 'editOrder' && kind === 'editOrder' && d.orderId === target) ||
+        (d.kind === 'editStock' && kind === 'editStock' && d.stockId === target) ||
+        (d.kind === 'editExchange' && kind === 'editExchange' && d.exchangeId === target) ||
+        (d.kind === 'editExpense' && kind === 'editExpense' && d.expenseId === target) ||
         (d.kind === 'costs' && kind === 'costs' && d.stockId === target))
       if (active) return active
     }
@@ -64,20 +76,66 @@ export function startDraft(kind: DraftKind, target?: string) {
 function checkRevision(draft: Draft | undefined, expected: number): asserts draft is Draft {
   if (!draft || draft.revision !== expected) throw new Error('This draft changed elsewhere. Reopen it to see the saved version.')
 }
+function draftStockIds(draft: Draft) {
+  switch (draft.kind) {
+    case 'costs':
+    case 'editStock': return [draft.stockId]
+    case 'order':
+    case 'editOrder': return draft.lines.map(line => line.stockId).filter(Boolean)
+    default: return []
+  }
+}
+export function autosaveDraft(next: Draft, expected: number) {
+  unsavedDrafts.set(next.id, next)
+  return saveDraft(next, expected)
+}
 export function saveDraft(next: Draft, expected: number) {
   return write(async () => {
     const db = await database()
-    const tx = db.transaction('drafts', 'readwrite')
-    checkRevision(await tx.store.get(next.id), expected)
-    await Promise.all([tx.store.put(next), tx.done])
+    const tx = db.transaction(['ledger', 'drafts'], 'readwrite')
+    const drafts = tx.objectStore('drafts')
+    const previous = await drafts.get(next.id)
+    checkRevision(previous, expected)
+    const previousStock = new Set(draftStockIds(previous))
+    const addedStock = draftStockIds(next).filter(id => !previousStock.has(id))
+    if (addedStock.length) {
+      const ledger = await tx.objectStore('ledger').get('current')
+      if (addedStock.some(id => !ledger?.stock.some(item => item.id === id))) {
+        throw new Error('A selected stock item is unavailable. Choose another item.')
+      }
+    }
+    await Promise.all([drafts.put(next), tx.done])
+    if (unsavedDrafts.get(next.id) === next) unsavedDrafts.delete(next.id)
   })
 }
 export function discardDraft(id: string, revision: number) {
+  const unsaved = unsavedDrafts.get(id)
   return write(async () => {
     const db = await database()
     const tx = db.transaction('drafts', 'readwrite')
     checkRevision(await tx.store.get(id), revision)
     await Promise.all([tx.store.delete(id), tx.done])
+    if (unsavedDrafts.get(id) === unsaved) unsavedDrafts.delete(id)
+  })
+}
+export function deleteStock(expected: Stock) {
+  return write(async () => {
+    const db = await database()
+    const tx = db.transaction(['ledger', 'drafts'], 'readwrite')
+    const ledgerStore = tx.objectStore('ledger')
+    const [ledger, drafts] = await Promise.all([ledgerStore.get('current'), tx.objectStore('drafts').getAll()])
+    const item = ledger?.stock.find(item => item.id === expected.id)
+    if (!ledger || !item) throw new Error('This stock item is unavailable.')
+    if (JSON.stringify(stockSchema.parse(item)) !== JSON.stringify(stockSchema.parse(expected))) {
+      throw new Error('This stock item changed. Reopen it to review the current details before deleting it.')
+    }
+    if (ledger.orders.some(order => order.lines.some(line => line.stockId === item.id))) {
+      throw new Error('Stock with sold units cannot be deleted.')
+    }
+    if (drafts.some(draft => draftStockIds(draft).includes(item.id))) {
+      throw new Error('A saved draft uses this stock. Finish or discard the draft before deleting it.')
+    }
+    await Promise.all([ledgerStore.put({ ...ledger, stock: ledger.stock.filter(stock => stock.id !== item.id) }, 'current'), tx.done])
   })
 }
 export function confirmDraft(id: string, revision: number, online = () => navigator.onLine) {
@@ -94,16 +152,16 @@ export function confirmDraft(id: string, revision: number, online = () => naviga
     if (draft.kind === 'editOrder' && ledger) {
       const remaining = new Set(updated.stock.map(item => item.id))
       const removed = new Set(ledger.stock.filter(item => !remaining.has(item.id)).map(item => item.id))
-      if (removed.size && (await draftStore.getAll()).some(other => other.id !== id && (
-        (other.kind === 'costs' && removed.has(other.stockId)) ||
-        ((other.kind === 'order' || other.kind === 'editOrder') && other.lines.some(line => removed.has(line.stockId)))
-      ))) throw new Error('Another saved draft uses a purchase you removed. Finish or discard that draft before saving this order.')
+      if (removed.size && (await draftStore.getAll()).some(other => other.id !== id && draftStockIds(other).some(id => removed.has(id)))) {
+        throw new Error('Another saved draft uses a purchase you removed. Finish or discard that draft before saving this order.')
+      }
     }
     await Promise.all([ledgerStore.put(updated, 'current'), draftStore.delete(id), tx.done])
     return { draft, orderId: draft.kind === 'order' ? updated.orders.at(-1)?.id : undefined }
   })
 }
 export function importBackup(input: Backup) {
+  const replacedDrafts = new Map(unsavedDrafts)
   return write(async () => {
     const backup = validateBackup(input)
     const db = await database()
@@ -115,6 +173,9 @@ export function importBackup(input: Backup) {
       writes.push(tx.objectStore('ledger').put(backup.ledger, 'current'))
       for (const draft of backup.drafts) writes.push(drafts.add(draft))
       await Promise.all(writes)
+      for (const [id, draft] of replacedDrafts) {
+        if (unsavedDrafts.get(id) === draft) unsavedDrafts.delete(id)
+      }
     } catch (error) {
       try { tx.abort() } catch { /* The browser may have already aborted the transaction. */ }
       await Promise.allSettled(writes)

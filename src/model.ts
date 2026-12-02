@@ -25,35 +25,41 @@ export const orderSchema = z.object({
   id, customerId: id, number: whole.positive(), date, lines: z.array(saleLineSchema).min(1),
   leftMmk: whole, deliveryThb: thb.nullable().optional(), deliveryMmk: whole.optional(), discountMmk: whole.optional(), roundUpMmk: whole.optional(),
 })
+export const exchangeSchema = z.object({ id, date, mmk: whole.positive(), thb: thb.positive() })
+export const expenseSchema = z.object({ id, date, description: z.string().trim().min(1), thb: thb.positive() })
 export const ledgerSchema = z.object({
   customers: z.array(z.object({ id, name: z.string().trim().min(1) })),
   stock: z.array(stockSchema),
   orders: z.array(orderSchema),
-  expenses: z.array(z.object({ id, date, description: z.string().trim().min(1), thb: thb.positive() })),
-  exchanges: z.array(z.object({ id, date, mmk: whole.positive(), thb: thb.positive() })),
+  expenses: z.array(expenseSchema),
+  exchanges: z.array(exchangeSchema),
 })
 
 const text = z.string()
 const draftBase = { id, date: text, updatedAt: z.iso.datetime(), revision: whole }
-const itemInputs = {
-  product: text, variant: text, description: text, quantity: text, buyThb: text, actualCargoThb: text,
+const stockInputs = {
+  product: text, variant: text, description: text, quantity: text, buyThb: text,
 }
+const itemInputs = { ...stockInputs, actualCargoThb: text }
 const draftLineSchema = z.object({
   id, stockId: text, ...itemInputs, itemThb: text, itemMmk: text, cargoThb: text, cargoMmk: text, rate: text,
   deliveryThb: text.optional(), chargeDelivery: z.boolean().optional(), roundUpMmk: text.optional(),
 })
 const orderInputs = {
-  customer: text, lines: z.array(draftLineSchema).min(1), payment: z.enum(['unpaid', 'partial', 'paid']), left: text,
+  customer: text, payment: z.enum(['unpaid', 'partial', 'paid']), left: text,
   deliveryThb: text.optional(), quotedRate: text.optional(), chargeDelivery: z.boolean().optional(), discountMmk: text.optional(), roundUpMmk: text.optional(),
 }
 export const draftSchema = z.discriminatedUnion('kind', [
-  z.object({ ...draftBase, kind: z.literal('order'), ...orderInputs }),
-  z.object({ ...draftBase, kind: z.literal('editOrder'), ...orderInputs, orderId: id, startingVersion: text }),
+  z.object({ ...draftBase, kind: z.literal('order'), ...orderInputs, lines: z.array(draftLineSchema) }),
+  z.object({ ...draftBase, kind: z.literal('editOrder'), ...orderInputs, lines: z.array(draftLineSchema).min(1), orderId: id, startingVersion: text }),
   z.object({ ...draftBase, kind: z.literal('stock'), ...itemInputs }),
+  z.object({ ...draftBase, kind: z.literal('editStock'), ...stockInputs, stockId: id, startingVersion: text }),
   z.object({ ...draftBase, kind: z.literal('costs'), stockId: id, buyThb: text, actualCargoThb: text }),
   z.object({ ...draftBase, kind: z.literal('balance'), orderId: id, left: text, previousLeft: whole }),
   z.object({ ...draftBase, kind: z.literal('expense'), description: text, amount: text }),
+  z.object({ ...draftBase, kind: z.literal('editExpense'), expenseId: id, startingVersion: text, description: text, amount: text }),
   z.object({ ...draftBase, kind: z.literal('exchange'), openingMmk: whole, remaining: text, received: text }),
+  z.object({ ...draftBase, kind: z.literal('editExchange'), exchangeId: id, startingVersion: text, exchanged: text, received: text }),
 ])
 
 export type Ledger = z.infer<typeof ledgerSchema>

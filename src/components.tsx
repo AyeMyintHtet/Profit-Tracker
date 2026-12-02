@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useId, useRef, useState } from 'react'
 import type { InputHTMLAttributes, ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { CheckCheck, ChevronLeft, Clock3, FilePenLine, Info, Minus, Plus } from 'lucide-react'
+import { CheckCheck, ChevronLeft, FilePenLine, Info, Minus, Plus } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { isShortOrderId } from './model'
 import type { Draft, DraftKind, Ledger, Order } from './model'
@@ -11,8 +11,8 @@ import type { NumberKind } from './money'
 import { orderMmk } from './ledger'
 
 export const kindLabels: Record<DraftKind, string> = {
-  order: 'New order', editOrder: 'Edit order', stock: 'Add stock', balance: 'Update balance', costs: 'Edit stock costs',
-  expense: 'Add expense', exchange: 'Record exchange',
+  order: 'New order', editOrder: 'Edit order', stock: 'Add stock', editStock: 'Edit stock', balance: 'Update balance', costs: 'Edit stock costs',
+  expense: 'Add expense', editExpense: 'Edit expense', exchange: 'Record exchange', editExchange: 'Edit exchange',
 }
 export function shortDate(date: string) {
   return new Date(date + 'T12:00:00').toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
@@ -21,8 +21,8 @@ export function orderNumber(order: Order) { return '#' + (isShortOrderId(order.i
 export function customerName(book: Ledger, order: Order) {
   return book.customers.find(person => person.id === order.customerId)?.name ?? 'Customer'
 }
-export function Create({ kind, target, children, secondary, icon: Icon = Plus }: {
-  kind: DraftKind; target?: string; children?: ReactNode; secondary?: boolean; icon?: LucideIcon
+export function Create({ kind, target, children, secondary, icon: Icon = Plus, iconOnly = false }: {
+  kind: DraftKind; target?: string; children?: ReactNode; secondary?: boolean; icon?: LucideIcon; iconOnly?: boolean
 }) {
   const { start } = useTracker()
   const [error, setError] = useState('')
@@ -36,16 +36,26 @@ export function Create({ kind, target, children, secondary, icon: Icon = Plus }:
     catch (e) { setError(errorMessage(e)) }
     finally { lock.current = false; setBusy(false) }
   }
-  return <><button type="button" className={'button ' + (secondary ? 'secondary' : 'primary')}
-    onClick={() => void open()} disabled={busy}><Icon size={18} />{children ?? kindLabels[kind]}</button>
+  return <><button type="button" className={iconOnly ? 'icon-button' : 'button ' + (secondary ? 'secondary' : 'primary')}
+    aria-label={iconOnly ? kindLabels[kind] : undefined} onClick={() => void open()} disabled={busy}>
+    <Icon size={18} aria-hidden="true" />{!iconOnly && (children ?? kindLabels[kind])}</button>
     {error && <span role="alert" className="field-error">{error}</span>}</>
 }
-export function Back({ to, children }: { to: string; children: ReactNode }) {
+export function BackPageTitle({ to, title, detail, action }: { to: string; title: string; detail?: ReactNode; action?: ReactNode }) {
   const navigate = useNavigate()
-  return <div className="back-bar"><button type="button" className="back" onClick={() => {
-    if (window.history.state?.idx > 0) void navigate(-1)
-    else void navigate(to, { replace: true })
-  }}><ChevronLeft size={18} />{children}</button></div>
+  return <>
+    <div className="back-bar">
+      <button type="button" className="back" onClick={() => {
+        if (window.history.state?.idx > 0) void navigate(-1)
+        else void navigate(to, { replace: true })
+      }}><ChevronLeft size={18} aria-hidden="true" />Back</button>
+      <h1>{title}</h1>
+    </div>
+    {(detail || action) && <div className="back-page-meta">
+      {detail && <div className="page-detail">{detail}</div>}
+      {action && <div className="back-page-actions">{action}</div>}
+    </div>}
+  </>
 }
 export function PageTitle({ title, detail, action }: { title: string; detail?: ReactNode; action?: ReactNode }) {
   return <div className="page-title"><div><h1>{title}</h1>{detail && <div className="page-detail">{detail}</div>}</div>{action}</div>
@@ -55,7 +65,7 @@ export function Empty({ icon: Icon, title, children }: { icon: LucideIcon; title
     <h3>{title}</h3>{children && <div className="empty-action">{children}</div>}</div>
 }
 export function Payment({ left }: { left: number }) {
-  return left > 0 ? <span className="payment due"><Clock3 size={15} />Left to get · {money(left, 'MMK')}</span>
+  return left > 0 ? <span className="payment due">Left to get · {money(left, 'MMK')}</span>
     : <span className="payment paid"><CheckCheck size={16} />Fully paid</span>
 }
 export function OrderRow({ order, book }: { order: Order; book: Ledger }) {
@@ -73,8 +83,8 @@ export function DraftList({ drafts }: { drafts: Draft[] }) {
     <span className="count">{drafts.length}</span></div>
     {drafts.map(d => <Link className="list-row" key={d.id} to={'/draft/' + d.id}>
       <span className="row-title"><strong>{kindLabels[d.kind]}</strong>
-        <small>{((d.kind === 'order' || d.kind === 'editOrder') && d.customer) || (d.kind === 'stock' && d.product) ||
-          (d.kind === 'expense' && d.description) || new Date(d.updatedAt).toLocaleDateString()}</small></span>
+        <small>{((d.kind === 'order' || d.kind === 'editOrder') && d.customer) || ((d.kind === 'stock' || d.kind === 'editStock') && d.product) ||
+          ((d.kind === 'expense' || d.kind === 'editExpense') && d.description) || new Date(d.updatedAt).toLocaleDateString()}</small></span>
       <span className="text-action">Resume</span></Link>)}
   </section>
 }
@@ -119,10 +129,10 @@ function FieldHelp({ id, label, text }: { id: string; label: string; text: strin
 type FieldProps = {
   name: string; label: string; value: string; onChange: (value: string) => void; unit?: string;
   numeric?: NumberKind; hint?: string; tooltip?: string; required?: boolean; disabled?: boolean; type?: InputHTMLAttributes<HTMLInputElement>['type'];
-  placeholder?: string; list?: string; multiline?: boolean; autoComplete?: string; actions?: ReactNode; validationMessage?: string
+  placeholder?: string; list?: string; autoComplete?: string; actions?: ReactNode; headingAction?: ReactNode; validationMessage?: string
 }
 export function Field({ name, label, value, onChange, unit, numeric, hint, tooltip, required, disabled, type = 'text',
-  placeholder, list, multiline, autoComplete = 'off', actions, validationMessage }: FieldProps) {
+  placeholder, list, autoComplete = 'off', actions, headingAction, validationMessage }: FieldProps) {
   const id = useId()
   const [localError, setLocalError] = useState<{ value: string; message: string } | null>(null)
   const issue = useContext(IssueContext)
@@ -138,7 +148,7 @@ export function Field({ name, label, value, onChange, unit, numeric, hint, toolt
   const props = {
     id, name, value, placeholder, autoComplete, disabled, 'aria-required': required, 'aria-invalid': !!error,
     'aria-describedby': error || hint ? id + '-info' : tooltip ? id + '-help' : undefined, onBlur: blur,
-    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
       const next = e.target.value
       const formatError = numeric && numberInputError(next, numeric)
       // Let users erase invalid characters from a draft saved before input validation.
@@ -152,12 +162,12 @@ export function Field({ name, label, value, onChange, unit, numeric, hint, toolt
     },
   }
   const fieldLabel = <label htmlFor={id}>{label}{unit && <span className="sr-only"> ({unit})</span>}</label>
-  return <div className="field">{tooltip ? <div className="field-heading">{fieldLabel}
-    <FieldHelp id={id + '-help'} label={label} text={tooltip} /></div> : fieldLabel}
+  return <div className="field">{tooltip || headingAction ? <div className="field-heading">{fieldLabel}
+    {tooltip && <FieldHelp id={id + '-help'} label={label} text={tooltip} />}{headingAction}</div> : fieldLabel}
     <div className={'input-wrap' + (error ? ' invalid' : '')}>
-      {multiline ? <textarea {...props} rows={2} /> : <input {...props} type={type} list={list}
+      <input {...props} type={type} list={list}
         inputMode={inputMode} pattern={inputMode === 'numeric' ? '[0-9]*' : undefined}
-        enterKeyHint={type === 'search' ? 'search' : type === 'date' ? undefined : 'next'} />}
+        enterKeyHint={type === 'search' ? 'search' : type === 'date' ? undefined : 'next'} />
       {unit && <span className="unit" aria-hidden="true">{unit}</span>}
       {actions}
     </div>{(error || hint) && <small id={id + '-info'} className={error ? 'field-error' : 'hint'}>{error || hint}</small>}

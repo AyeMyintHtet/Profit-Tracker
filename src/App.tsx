@@ -7,6 +7,7 @@ import { Overview } from './pages/Overview'
 import { OrderDetail, Orders, StockDetail, StockPage, Transactions, Missing } from './pages/Records'
 import { Entry } from './pages/Entry'
 import { Settings } from './pages/Settings'
+import { AppUpdate } from './AppUpdate'
 
 function Navigation({ mobile = false }: { mobile?: boolean }) {
   return <nav className={mobile ? 'bottom-nav' : 'top-nav'} aria-label={mobile ? 'Main navigation' : 'Workspace navigation'}>
@@ -31,6 +32,7 @@ function Workspace(fontPreference: ReturnType<typeof useFontSize>) {
     <header className="topbar"><div className="bar-inner"><Link to="/" className="brand">
       <img src={import.meta.env.BASE_URL + 'mark.svg'} alt="" width="37" height="37" />Profit Tracker</Link>
       <Navigation /><div className="header-tools">{!online && <span className="offline"><CloudOff size={16} />Offline</span>}
+        <AppUpdate online={online} />
         <NavLink to="/settings" className="settings-link" aria-label="Settings"><Settings2 size={20} /></NavLink></div></div></header>
     <main id="main" tabIndex={-1} className="workspace">
       <Routes><Route index element={<Overview />} /><Route path="/orders" element={<Orders />} />

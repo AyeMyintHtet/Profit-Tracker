@@ -20,7 +20,7 @@ export function Receipt({ order, customer }: { order: Order; customer: string })
     <header className="receipt-header">
       <ReceiptArtwork className="receipt-header-art" />
       <div className="receipt-invoice">#{receipt.number}</div>
-      <div className="receipt-date">DATE: {order.date.replaceAll('-', '.')}</div>
+      <div className="receipt-date">DATE: {order.date.split('-').reverse().join('.')}</div>
       <div className="receipt-customer">{customer}</div>
     </header>
     <div className="receipt-items">
@@ -28,7 +28,7 @@ export function Receipt({ order, customer }: { order: Order; customer: string })
       <ReceiptArtwork className="receipt-items-art right" />
       <table>
         <colgroup><col className="receipt-quantity" /><col /><col className="receipt-price" /></colgroup>
-        <thead><tr><th aria-label="Quantity" /><th scope="col">Item</th><th scope="col">Price(mmk)</th></tr></thead>
+        <thead><tr><th scope="col" aria-label="Quantity">Qty</th><th scope="col">Item</th><th scope="col">Price(mmk)</th></tr></thead>
         <tbody>{receipt.items.map(({ line, priceMmk }) => <tr key={line.id}>
           <td>{line.quantity}x</td>
           <td><div>{line.product}</div>
